@@ -12,7 +12,8 @@
     },
     "updates": {
       "checkAutomatically": "ON_LOAD",
-      "fallbackToCacheTimeout": 0
+      "fallbackToCacheTimeout": 0,
+      "url": "https://u.expo.dev/6625a4e0-3fc8-4024-a423-033507df2ca4"
     },
     "android": {
       "package": "com.beepeelabs.dhstable",
@@ -40,6 +41,16 @@
           "imageWidth": 160
         }
       ]
-    ]
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "6625a4e0-3fc8-4024-a423-033507df2ca4"
+      }
+    }
   }
 }
