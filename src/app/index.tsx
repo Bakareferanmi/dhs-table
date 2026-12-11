@@ -63,7 +63,6 @@ export default function Home() {
   const selectedClass = data.classes.find(c => c.id === classFilter) ?? data.classes[0];
   const currentResult = data.result;
   const placedCount = currentResult?.placements.length ?? 0;
-  const totalPeriods = data.demands.reduce((sum, d) => sum + d.periodsPerWeek, 0);
   const openForm = (kind: FormKind) => {
     setForm(kind); setName(''); setLevel('junior'); setMaxDay('6'); setPeriods('3'); setDoubles('0'); setRoom('');
     setPickedClasses(kind === 'subject' && data.classes[0] ? [data.classes[0].id] : []);
