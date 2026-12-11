@@ -6,7 +6,7 @@ import {
 import { useSQLiteContext } from 'expo-sqlite';
 import { router } from 'expo-router';
 import { generate, validate } from '../engine/engine';
-import { DHS_WEEK, type Demand, type Input, type Placement, type Result, type SchoolClass, type Teacher } from '../engine/types';
+import { DHS_WEEK, type Demand, type Input, type Result, type SchoolClass, type Teacher } from '../engine/types';
 import { sampleSchool } from '../engine/sample';
 import { Logo } from '../components/Logo';
 
@@ -29,6 +29,7 @@ export default function Home() {
   const [maxDay, setMaxDay] = useState('6');
   const [periods, setPeriods] = useState('3');
   const [doubles, setDoubles] = useState('0');
+  const [room, setRoom] = useState('');
   const [pickedClasses, setPickedClasses] = useState<string[]>([]);
   const [pickedTeachers, setPickedTeachers] = useState<string[]>([]);
   const [classFilter, setClassFilter] = useState('');
@@ -64,7 +65,7 @@ export default function Home() {
   const placedCount = currentResult?.placements.length ?? 0;
   const totalPeriods = data.demands.reduce((sum, d) => sum + d.periodsPerWeek, 0);
   const openForm = (kind: FormKind) => {
-    setForm(kind); setName(''); setLevel('junior'); setMaxDay('6'); setPeriods('3'); setDoubles('0');
+    setForm(kind); setName(''); setLevel('junior'); setMaxDay('6'); setPeriods('3'); setDoubles('0'); setRoom('');
     setPickedClasses(kind === 'subject' && data.classes[0] ? [data.classes[0].id] : []);
     setPickedTeachers(kind === 'subject' && data.teachers[0] ? [data.teachers[0].id] : []);
   };
@@ -82,7 +83,7 @@ export default function Home() {
     } else if (form === 'subject') {
       if (!pickedClasses.length || !pickedTeachers.length) { Alert.alert('Choose resources', 'Select at least one class and one teacher.'); return; }
       const count = Math.max(1, Math.min(41, Number(periods) || 1));
-      const item: Demand = { id: 'subject-' + Date.now(), subject: clean, classIds: pickedClasses, teacherIds: pickedTeachers, periodsPerWeek: count, doubles: Math.max(0, Math.min(Math.floor(count / 2), Number(doubles) || 0)) };
+      const item: Demand = { id: 'subject-' + Date.now(), subject: clean, classIds: pickedClasses, teacherIds: pickedTeachers, periodsPerWeek: count, doubles: Math.max(0, Math.min(Math.floor(count / 2), Number(doubles) || 0)), roomId: room.trim() || undefined };
       await persist({ ...data, demands: [...data.demands, item], result: null });
     }
     setForm(null);
@@ -215,7 +216,7 @@ export default function Home() {
             {form === 'teacher' && <><Text style={s.fieldLabel}>MAX PERIODS PER DAY</Text><TextInput value={maxDay} onChangeText={setMaxDay} keyboardType="number-pad" style={s.input} /></>}
             {form === 'subject' && <>
               <Text style={s.fieldLabel}>PERIODS PER WEEK</Text><TextInput value={periods} onChangeText={setPeriods} keyboardType="number-pad" style={s.input} />
-              <Text style={s.fieldLabel}>DOUBLE SESSIONS</Text><TextInput value={doubles} onChangeText={setDoubles} keyboardType="number-pad" style={s.input} />
+              <Text style={s.fieldLabel}>DOUBLE SESSIONS</Text><TextInput value={doubles} onChangeText={setDoubles} keyboardType="number-pad" style={s.input} /><Text style={s.fieldLabel}>ROOM OR LAB (OPTIONAL)</Text><TextInput value={room} onChangeText={setRoom} placeholder="e.g. Physics Lab" placeholderTextColor="#9AA4AD" style={s.input} />
               <Text style={s.fieldLabel}>CLASSES</Text>
               {data.classes.map(c => <PickRow key={c.id} label={c.name} active={pickedClasses.includes(c.id)} onPress={() => togglePick(pickedClasses, setPickedClasses, c.id)} />)}
               <Text style={s.fieldLabel}>TEACHERS</Text>
