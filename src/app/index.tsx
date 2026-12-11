@@ -140,7 +140,7 @@ export default function Home() {
 
   return (
     <SafeAreaView style={s.safe}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.bg} />
+      <StatusBar barStyle="dark-content" />
       <View style={s.topbar}>
         <View style={s.brand}><Logo size={38} /><View><Text style={s.brandTitle}>DHS TABLE</Text><Text style={s.brandSub}>DAMILAND HIGH SCHOOL</Text></View></View>
         <View style={s.headerActions}><View style={s.offline}><View style={s.dot} /><Text style={s.offlineText}>OFFLINE READY</Text></View><Pressable onPress={() => router.push('/about')}><Text style={s.aboutLink}>About</Text></Pressable></View>
