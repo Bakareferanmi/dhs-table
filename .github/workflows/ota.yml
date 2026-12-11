@@ -1,0 +1,22 @@
+# Every push to main publishes the new JavaScript to phones over the air.
+# One-time setup: add an EXPO_TOKEN secret (expo.dev > Account settings > Access tokens)
+# to the repo under Settings > Secrets and variables > Actions.
+name: OTA update
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: expo/expo-github-action@v8
+        with: { eas-version: latest, token: '${{ secrets.EXPO_TOKEN }}' }
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: eas update --channel production --environment production --non-interactive --message "$MSG"
+        env:
+          MSG: ${{ github.event.head_commit.message }}
