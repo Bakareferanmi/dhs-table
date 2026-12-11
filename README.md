@@ -1,43 +1,61 @@
 # DHS Table
 
-Timetable app for Damiland High School. React Native (Expo), fully offline, data saved on the phone.
+DHS Table is an offline-first timetable planner for Damiland High School, built with React Native and Expo.
 
-- `src/engine/` is the timetable generator (pure TypeScript). See `docs/engine.md`.
-- `src/app/` holds the screens (Expo Router). Right now: onboarding (logo) and About (long-press the logo).
-- `src/updates/useOTA.ts` is the over-the-air update logic.
+## What it does
 
-## Over-the-air updates (no new APK for most changes)
+- Manage junior and senior classes.
+- Add teachers and set daily teaching limits.
+- Allocate subjects, teachers, classes, weekly periods and double sessions.
+- Generate a five-day timetable using the existing pure TypeScript scheduling engine.
+- View generated class timetables, with Friday ending after period 5.
+- Check generated placements for teacher, class and room clashes.
+- Save setup and generated schedules locally in SQLite. The app works without an internet connection.
+- Receive JavaScript and asset updates through EAS Update.
 
-JavaScript and image changes reach installed phones through EAS Update. The phone checks when the app opens and when it returns to the foreground, downloads in the background, and shows an "Update ready" bar. Tap Restart, or it applies on the next launch. With no internet the app just runs what it already has.
+## Timetable rules
 
-### One-time setup
+The generator models Monday to Thursday as 9 periods and Friday as 5 periods (41 weekly slots). Double periods cannot cross breaks after periods 3, 5 or 8. Shared teachers, combined classes, parallel options and double sessions are considered during generation.
+
+The scheduling engine lives in `src/engine/`. The app interface lives in `src/app/`.
+
+## Run locally
+
 ```bash
 npm install
-npm i -g eas-cli          # or use: npx eas-cli@latest <command>
-eas login
-eas init                  # links this project to your Expo account
-eas update:configure      # writes updates.url into app.json
-git add -A && git commit -m "Link to EAS" && git push
+npx expo start
 ```
-Build the first APK in the cloud (not on the phone) and install it:
+
+Run the TypeScript check:
+
+```bash
+npm run typecheck
+```
+
+## First-time setup
+
+1. Add classes.
+2. Add teachers and set each teacher's daily limit.
+3. Add subject allocations. Select the classes and teacher(s), then enter weekly periods and optional double sessions.
+4. Generate the timetable.
+5. Open Timetable to review each class.
+
+Use **Load DHS sample setup** on the home screen to populate a sample school structure. Loading the sample replaces the current setup on the device.
+
+## Local storage
+
+The app uses `expo-sqlite` to persist its working data on the device. No account or internet connection is required for timetable setup or generation.
+
+## Over-the-air updates
+
+JavaScript and image changes can reach installed phones through EAS Update. Native dependency changes require a new Android/iOS build. This release adds `expo-sqlite`, so create and install a fresh build before expecting this version to run on existing installs.
+
+The app checks for updates when it opens and when it returns to the foreground. An update downloads in the background and is applied when the user restarts the app.
+
+## Build Android
+
 ```bash
 eas build --platform android --profile production
 ```
 
-### Every update after that
-Change the code, then either push to `main` (the GitHub Action publishes it) or publish by hand:
-```bash
-npm run ota -- "What changed"
-```
-For the Action, add an `EXPO_TOKEN` secret (expo.dev > Account settings > Access tokens) under the repo's Settings > Secrets and variables > Actions.
-
-### When you DO need a new APK
-OTA only ships JavaScript and assets. Build a new APK when you:
-- add or upgrade a library with native code, or upgrade the Expo SDK
-- change native settings in `app.json` (package name, icon, splash, permissions)
-- change `version` in `app.json`: updates are matched by `version` (`runtimeVersion` policy `appVersion`), so phones on the old version stop receiving updates. Leave `version` alone until you build a new APK.
-
-Check what a phone is running: long-press the logo to open About (version, channel, update id, status).
-
-## Scripts
-`npm start` runs the dev server, `npm run typecheck` checks types, `npm run demo` runs the generator on sample data.
+The existing EAS project configuration and production channel are retained.
