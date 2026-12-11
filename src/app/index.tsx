@@ -4,6 +4,7 @@ import {
   StatusBar, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
+import { router } from 'expo-router';
 import { generate, validate } from '../engine/engine';
 import { DHS_WEEK, type Demand, type Input, type Placement, type Result, type SchoolClass, type Teacher } from '../engine/types';
 import { sampleSchool } from '../engine/sample';
@@ -142,7 +143,7 @@ export default function Home() {
       <StatusBar barStyle="dark-content" backgroundColor={COLORS.bg} />
       <View style={s.topbar}>
         <View style={s.brand}><Logo size={38} /><View><Text style={s.brandTitle}>DHS TABLE</Text><Text style={s.brandSub}>DAMILAND HIGH SCHOOL</Text></View></View>
-        <View style={s.offline}><View style={s.dot} /><Text style={s.offlineText}>OFFLINE READY</Text></View>
+        <View style={s.headerActions}><View style={s.offline}><View style={s.dot} /><Text style={s.offlineText}>OFFLINE READY</Text></View><Pressable onPress={() => router.push('/about')}><Text style={s.aboutLink}>About</Text></Pressable></View>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.tabs}>
         {(['Home', 'Classes', 'Teachers', 'Subjects', 'Timetable'] as Tab[]).map(item => (
@@ -255,7 +256,7 @@ const s = StyleSheet.create({
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.bg },
   topbar: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 10 }, brandTitle: { color: COLORS.ink, fontWeight: '900', fontSize: 13, letterSpacing: 1.5 }, brandSub: { color: COLORS.muted, fontSize: 9, letterSpacing: 1.1, marginTop: 3 },
-  offline: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: COLORS.tealLight, paddingHorizontal: 9, paddingVertical: 7, borderRadius: 20 }, dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.teal }, offlineText: { color: COLORS.teal, fontSize: 9, fontWeight: '800', letterSpacing: .6 },
+  offline: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: COLORS.tealLight, paddingHorizontal: 9, paddingVertical: 7, borderRadius: 20 }, dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.teal }, offlineText: { color: COLORS.teal, fontSize: 9, fontWeight: '800', letterSpacing: .6 }, headerActions: { alignItems: 'flex-end', gap: 8 }, aboutLink: { color: COLORS.muted, fontSize: 10, fontWeight: '700', paddingRight: 4 },
   tabs: { paddingHorizontal: 20, gap: 7, paddingBottom: 14 }, tab: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 22, backgroundColor: '#EDEFF2' }, tabActive: { backgroundColor: COLORS.navy }, tabText: { color: COLORS.muted, fontSize: 12, fontWeight: '700' }, tabTextActive: { color: '#fff' },
   content: { flex: 1 }, contentInner: { paddingHorizontal: 20, paddingBottom: 40 }, eyebrow: { color: COLORS.teal, fontSize: 10, fontWeight: '900', letterSpacing: 1.5, marginTop: 9, marginBottom: 9 },
   heading: { color: COLORS.ink, fontSize: 28, fontWeight: '800', letterSpacing: -.7, lineHeight: 34 }, intro: { color: COLORS.muted, fontSize: 13, lineHeight: 20, marginTop: 8, marginBottom: 18 },
