@@ -91,7 +91,7 @@ export function generate(input: Input): Result {
         if (u.d.roomId && this.busy(this.room, u.d.roomId)[s] !== -1) return false;
       }
       for (const t of u.d.teacherIds) if (this.arr(this.tDay, t, DAYS)[day] + u.span > (teacherById.get(t)?.maxPerDay ?? 9)) return false;
-      for (const c of u.d.classIds) if (this.arr(this.csDay, c + '|' + u.d.subject, DAYS)[day] + u.span > u.cap + (relax ? 1 : 0)) return false;
+      for (const c of u.d.classIds) if (this.arr(this.csDay, c + '|' + u.d.subject, DAYS)[day] + u.span > (relax ? Infinity : u.cap)) return false;
       return true;
     }
     put(u: Unit, day: number, p: number) {
@@ -185,7 +185,7 @@ export function generate(input: Input): Result {
       pending = pending.filter(u => !eject(b, u));
       if (pending.length === before && pass > 3) break;
     }
-    pending = pending.filter(u => !greedy(b, u, true));   // last resort: allow one extra of a subject on a day
+    pending = pending.filter(u => !greedy(b, u, true));   // last resort: the per-day spread of a subject is a preference, so drop it rather than leave a session unplaced
     return { b, pending };
   }
 

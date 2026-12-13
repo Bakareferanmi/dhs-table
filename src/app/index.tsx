@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Modal, Pressable, SafeAreaView, ScrollView,
+  ActivityIndicator, Alert, Modal, Pressable, ScrollView,
   StatusBar, StyleSheet, Text, TextInput, View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
 import { router } from 'expo-router';
 import { generate, validate } from '../engine/engine';
@@ -152,7 +153,7 @@ export default function Home() {
       </ScrollView>
       <ScrollView style={s.content} contentContainerStyle={s.contentInner} keyboardShouldPersistTaps="handled">
         {tab === 'Home' && <>
-          <View style={s.eyebrow}>SCHOOL OVERVIEW</View>
+          <Text style={s.eyebrow}>SCHOOL OVERVIEW</Text>
           <Text style={s.heading}>Your timetable,{"\n"}under control.</Text>
           <Text style={s.intro}>Set up classes, assign teachers and generate a balanced weekly timetable.</Text>
           <View style={s.stats}>
@@ -188,7 +189,7 @@ export default function Home() {
           {!data.demands.length && <Empty text="No subject allocations yet. Add a subject to get started." />}
         </Section>}
         {tab === 'Timetable' && <>
-          <View style={s.eyebrow}>WEEKLY SCHEDULE</View><Text style={s.heading}>Class timetable</Text><Text style={s.intro}>Choose a class to view its generated weekly schedule.</Text>
+          <Text style={s.eyebrow}>WEEKLY SCHEDULE</Text><Text style={s.heading}>Class timetable</Text><Text style={s.intro}>Choose a class to view its generated weekly schedule.</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 14 }}>
             {data.classes.map(c => <Pressable key={c.id} onPress={() => setClassFilter(c.id)} style={[s.filterChip, selectedClass?.id === c.id && s.filterChipActive]}><Text style={[s.filterText, selectedClass?.id === c.id && s.filterTextActive]}>{c.name}</Text></Pressable>)}
           </ScrollView>
@@ -236,7 +237,7 @@ function Action({ title, sub, icon, onPress }: { title: string; sub: string; ico
   return <Pressable onPress={onPress} style={s.action}><Text style={s.actionIcon}>{icon}</Text><Text style={s.actionTitle}>{title}</Text><Text style={s.actionSub}>{sub}</Text></Pressable>;
 }
 function Section({ title, subtitle, count, onAdd, children }: { title: string; subtitle: string; count: number; onAdd: () => void; children: React.ReactNode }) {
-  return <><View style={s.eyebrow}>SETUP</View><View style={s.rowBetween}><Text style={s.heading}>{title}</Text><View style={s.countPill}><Text style={s.countText}>{count}</Text></View></View><Text style={s.intro}>{subtitle}</Text><Pressable onPress={onAdd} style={s.addBtn}><Text style={s.addText}>＋ Add new</Text></Pressable><View style={{ gap: 9, marginTop: 14 }}>{children}</View></>;
+  return <><Text style={s.eyebrow}>SETUP</Text><View style={s.rowBetween}><Text style={s.heading}>{title}</Text><View style={s.countPill}><Text style={s.countText}>{count}</Text></View></View><Text style={s.intro}>{subtitle}</Text><Pressable onPress={onAdd} style={s.addBtn}><Text style={s.addText}>＋ Add new</Text></Pressable><View style={{ gap: 9, marginTop: 14 }}>{children}</View></>;
 }
 function ListRow({ title, detail, extra, onDelete }: { title: string; detail: string; extra?: string; onDelete: () => void }) {
   return <View style={s.listRow}><View style={{ flex: 1 }}><Text style={s.listTitle}>{title}</Text><Text style={s.listDetail}>{detail}</Text>{extra ? <Text style={s.smallMuted}>{extra}</Text> : null}</View><Pressable onPress={onDelete} hitSlop={10} style={s.delete}><Text style={s.deleteText}>Remove</Text></Pressable></View>;
