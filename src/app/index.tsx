@@ -10,6 +10,8 @@ import { generate, validate } from '../engine/engine';
 import { DHS_WEEK, type Demand, type Input, type Result, type SchoolClass, type Teacher } from '../engine/types';
 import { sampleSchool } from '../engine/sample';
 import { Logo } from '../components/Logo';
+import { exportExcel, exportPdf } from '../export/shareExport';
+import { fileSafe, type PdfScope } from '../export/timetableExport';
 
 type AppData = { classes: SchoolClass[]; teachers: Teacher[]; demands: Demand[]; result: Result | null };
 type Tab = 'Home' | 'Classes' | 'Teachers' | 'Subjects' | 'Timetable';
@@ -36,6 +38,7 @@ export default function Home() {
   const [classFilter, setClassFilter] = useState('');
   const [busy, setBusy] = useState(false);
   const [lastNotice, setLastNotice] = useState('');
+  const [exporting, setExporting] = useState<'' | 'pdf' | 'xlsx'>('');
 
   useEffect(() => {
     let alive = true;
@@ -131,6 +134,27 @@ export default function Home() {
     }, 30);
   };
 
+  const runExport = async (kind: 'pdf' | 'xlsx', scope?: PdfScope) => {
+    if (!currentResult) return;
+    setExporting(kind);
+    try {
+      const input: Input = { classes: data.classes, teachers: data.teachers, demands: data.demands, week: DHS_WEEK };
+      const base = 'DHS-Timetable-' + new Date().toISOString().slice(0, 10);
+      if (kind === 'xlsx') await exportExcel(input, currentResult, base);
+      else if (scope) await exportPdf(input, currentResult, scope, scope.classIds.length === 1 && selectedClass ? base + '-' + fileSafe(selectedClass.name) : base);
+    } catch (e) {
+      Alert.alert('Export failed', e instanceof Error ? e.message : 'The file could not be created.');
+    } finally { setExporting(''); }
+  };
+  const askPdfScope = () => {
+    if (!selectedClass) return;
+    Alert.alert('Export PDF', 'What should the PDF include?', [
+      { text: 'This class only', onPress: () => runExport('pdf', { classIds: [selectedClass.id], includeTeachers: false }) },
+      { text: 'Whole school', onPress: () => runExport('pdf', { classIds: data.classes.map(c => c.id), includeTeachers: true }) },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
+
   const clsName = (id: string) => data.classes.find(c => c.id === id)?.name ?? id;
   const teacherName = (id: string) => data.teachers.find(t => t.id === id)?.name ?? id;
   const placementsForClass = useMemo(() => currentResult?.placements.filter(p => selectedClass && p.classIds.includes(selectedClass.id)) ?? [], [currentResult, selectedClass]);
@@ -194,6 +218,10 @@ export default function Home() {
             {data.classes.map(c => <Pressable key={c.id} onPress={() => setClassFilter(c.id)} style={[s.filterChip, selectedClass?.id === c.id && s.filterChipActive]}><Text style={[s.filterText, selectedClass?.id === c.id && s.filterTextActive]}>{c.name}</Text></Pressable>)}
           </ScrollView>
           {currentResult && selectedClass ? <>
+            <View style={s.exportRow}>
+              <Pressable onPress={askPdfScope} disabled={!!exporting} style={[s.exportBtn, !!exporting && s.exportBtnOff]}>{exporting === 'pdf' ? <ActivityIndicator color={COLORS.navy} /> : <Text style={s.exportText}>Export PDF</Text>}</Pressable>
+              <Pressable onPress={() => runExport('xlsx')} disabled={!!exporting} style={[s.exportBtn, !!exporting && s.exportBtnOff]}>{exporting === 'xlsx' ? <ActivityIndicator color={COLORS.navy} /> : <Text style={s.exportText}>Export Excel</Text>}</Pressable>
+            </View>
             <View style={s.tableWrap}>
               <View style={s.tableHeader}><Text style={[s.dayHead, { width: 44 }]}>PER</Text>{DAYS.map(d => <Text key={d} style={s.dayHead}>{d}</Text>)}</View>
               {Array.from({ length: 9 }, (_, i) => i + 1).map(p => <View key={p} style={s.tableRow}><Text style={s.periodLabel}>{'P' + p}</Text>{DAYS.map((day, d) => {
@@ -271,5 +299,6 @@ const s = StyleSheet.create({
   empty: { backgroundColor: COLORS.paper, borderRadius: 16, padding: 24, alignItems: 'center', borderWidth: 1, borderColor: COLORS.line, borderStyle: 'dashed' }, emptyMark: { color: COLORS.teal, fontSize: 25, marginBottom: 8 }, emptyText: { color: COLORS.muted, fontSize: 12, lineHeight: 18, textAlign: 'center' },
   filterChip: { borderRadius: 20, paddingHorizontal: 13, paddingVertical: 9, backgroundColor: '#EDEFF2' }, filterChipActive: { backgroundColor: COLORS.teal }, filterText: { color: COLORS.muted, fontSize: 11, fontWeight: '700' }, filterTextActive: { color: '#fff' },
   tableWrap: { backgroundColor: COLORS.paper, borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: COLORS.line, marginBottom: 12 }, tableHeader: { flexDirection: 'row', backgroundColor: COLORS.navy, paddingVertical: 12, alignItems: 'center' }, dayHead: { flex: 1, color: '#fff', fontSize: 8, fontWeight: '900', textAlign: 'center' }, tableRow: { flexDirection: 'row', minHeight: 49, borderBottomWidth: 1, borderColor: COLORS.line }, periodLabel: { width: 44, textAlign: 'center', textAlignVertical: 'center', color: COLORS.muted, fontSize: 9, fontWeight: '800' }, tableCell: { flex: 1, borderLeftWidth: 1, borderColor: COLORS.line, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2, backgroundColor: '#fff' }, tableCellBreak: { backgroundColor: '#F0F2F4' }, tableCellFilled: { backgroundColor: '#E8F5F1' }, cellSubject: { color: COLORS.navy, fontSize: 8, fontWeight: '800', textAlign: 'center' }, cellSub: { color: COLORS.teal, fontSize: 6, fontWeight: '900', marginTop: 2 }, warning: { backgroundColor: '#FFF3E5', borderRadius: 12, padding: 13, marginTop: 14 }, warningTitle: { color: '#9C641F', fontWeight: '800', fontSize: 12, marginBottom: 4 }, success: { backgroundColor: COLORS.tealLight, borderRadius: 12, padding: 13, marginTop: 14 }, successText: { color: COLORS.teal, fontWeight: '800', fontSize: 12 },
+  exportRow: { flexDirection: 'row', gap: 10, marginBottom: 12 }, exportBtn: { flex: 1, minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: COLORS.navy, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.paper }, exportBtnOff: { opacity: .5 }, exportText: { color: COLORS.navy, fontWeight: '800', fontSize: 12 },
   modalShade: { flex: 1, backgroundColor: 'rgba(15,25,35,.42)', justifyContent: 'flex-end' }, modalCard: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 22, maxHeight: '92%' }, modalTitle: { color: COLORS.ink, fontSize: 19, fontWeight: '900' }, close: { color: COLORS.muted, fontSize: 20, padding: 5 }, fieldLabel: { color: COLORS.muted, fontSize: 9, fontWeight: '900', letterSpacing: 1.2, marginTop: 17, marginBottom: 8 }, input: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 12, paddingHorizontal: 13, paddingVertical: 12, color: COLORS.ink, fontSize: 14 }, choiceRow: { flexDirection: 'row', gap: 8 }, choice: { padding: 12, borderRadius: 11, borderWidth: 1, borderColor: COLORS.line, flex: 1, alignItems: 'center' }, choiceActive: { backgroundColor: COLORS.tealLight, borderColor: COLORS.teal }, choiceText: { color: COLORS.muted, fontWeight: '700' }, choiceTextActive: { color: COLORS.teal }, pickRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 11, borderBottomWidth: 1, borderColor: COLORS.line }, pickLabel: { color: COLORS.ink, fontSize: 12, fontWeight: '600' }, check: { width: 21, height: 21, borderRadius: 7, borderWidth: 1, borderColor: COLORS.line, alignItems: 'center', justifyContent: 'center' }, checkActive: { backgroundColor: COLORS.teal, borderColor: COLORS.teal }, checkMark: { color: '#fff', fontWeight: '900', fontSize: 12 },
 });
