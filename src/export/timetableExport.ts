@@ -77,7 +77,7 @@ export function buildPdfHtml(input: Input, result: Result, scope: PdfScope): str
   const week = input.week ?? DHS_WEEK;
   const when = new Date().toISOString().slice(0, 10);
   const pages: { kicker: string; title: string; slots: Slot[][] }[] = [];
-  for (const c of input.classes.filter(c => scope.classIds.includes(c.id))) pages.push({ kicker: 'CLASS TIMETABLE', title: c.name, slots: cellsFor(input, result, { classId: c.id }) });
+  for (const c of input.classes.filter(c => scope.classIds.includes(c.id))) pages.push({ kicker: 'TIMETABLE', title: c.name + ' timetable', slots: cellsFor(input, result, { classId: c.id }) });
   if (scope.includeTeachers) for (const t of teachersWithClasses(input, result)) pages.push({ kicker: 'TEACHER TIMETABLE', title: t.name, slots: cellsFor(input, result, { teacherId: t.id }) });
   const body = pages.map((pg, i) => `<div class="page"><div class="head"><div class="kicker">${SCHOOL_NAME.toUpperCase()} · ${pg.kicker}</div><h1>${esc(pg.title)}</h1></div>${tableHtml(pg.slots, week)}<div class="foot">Generated with DHS Table · ${when} · Page ${i + 1} of ${pages.length}</div></div>`).join('');
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=842"><style>${CSS}</style></head><body>${body}</body></html>`;
@@ -144,7 +144,7 @@ function summarySheet(input: Input, result: Result): XLSX.WorkSheet {
   const cls = new Map(input.classes.map(c => [c.id, c.name]));
   const rows: (string | number)[][] = [
     ['DHS Table · Timetable export'], [SCHOOL_NAME], ['Generated ' + new Date().toISOString().slice(0, 10)], [],
-    ['Classes', input.classes.length], ['Teachers', input.teachers.length], ['Subject allocations', input.demands.length],
+    ['Timetables', input.classes.map(c => c.name).join(' + ')], ['Teachers', input.teachers.length], ['Subject allocations', input.demands.length],
     ['Sessions placed', result.placements.length], ['Sessions not placed', result.unplaced.length],
   ];
   if (result.unplaced.length) { rows.push([], ['Not placed: subject', 'Class', 'Reason']); for (const u of result.unplaced) rows.push([u.subject, u.classIds.map(c => cls.get(c) ?? c).join(' + '), u.reason]); }
@@ -164,7 +164,7 @@ function sheetName(raw: string, used: Set<string>): string {
   return name;
 }
 
-/** The finished .xlsx file as bytes: Summary, one sheet per class, and a Teachers sheet. */
+/** The finished .xlsx file as bytes: Summary, one sheet each for the JSS and SS timetables, and a Teachers sheet. */
 export function buildWorkbookBytes(input: Input, result: Result): Uint8Array {
   const week = input.week ?? DHS_WEEK, wb = XLSX.utils.book_new(), used = new Set<string>();
   XLSX.utils.book_append_sheet(wb, summarySheet(input, result), sheetName('Summary', used));
