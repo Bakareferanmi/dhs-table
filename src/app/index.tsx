@@ -157,6 +157,7 @@ export default function Home() {
 
   const clsName = (id: string) => data.classes.find(c => c.id === id)?.name ?? id;
   const teacherName = (id: string) => data.teachers.find(t => t.id === id)?.name ?? id;
+  const teacherSubjects = (id: string) => Array.from(new Set(data.demands.filter(d => d.teacherIds.includes(id)).map(d => d.subject))).join(', ');
   const placementsForClass = useMemo(() => currentResult?.placements.filter(p => selectedClass && p.classIds.includes(selectedClass.id)) ?? [], [currentResult, selectedClass]);
   const periodCell = (day: number, period: number) => placementsForClass.find(p => p.day === day && period >= p.period && period < p.period + p.span);
   const togglePick = (list: string[], set: (v: string[]) => void, id: string) => set(list.includes(id) ? list.filter(x => x !== id) : [...list, id]);
@@ -170,11 +171,11 @@ export default function Home() {
         <View style={s.brand}><Logo size={38} /><View><Text style={s.brandTitle}>DHS TABLE</Text><Text style={s.brandSub}>DAMILAND HIGH SCHOOL</Text></View></View>
         <View style={s.headerActions}><View style={s.offline}><View style={s.dot} /><Text style={s.offlineText}>OFFLINE READY</Text></View><Pressable onPress={() => router.push('/about')}><Text style={s.aboutLink}>About</Text></Pressable></View>
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.tabs}>
+      <View style={s.tabs}>
         {(['Home', 'Classes', 'Teachers', 'Subjects', 'Timetable'] as Tab[]).map(item => (
-          <Pressable key={item} onPress={() => setTab(item)} style={[s.tab, tab === item && s.tabActive]}><Text style={[s.tabText, tab === item && s.tabTextActive]}>{item}</Text></Pressable>
+          <Pressable key={item} onPress={() => setTab(item)} style={[s.tab, tab === item && s.tabActive]}><Text numberOfLines={1} style={[s.tabText, tab === item && s.tabTextActive]}>{item}</Text></Pressable>
         ))}
-      </ScrollView>
+      </View>
       <ScrollView style={s.content} contentContainerStyle={s.contentInner} keyboardShouldPersistTaps="handled">
         {tab === 'Home' && <>
           <Text style={s.eyebrow}>SCHOOL OVERVIEW</Text>
@@ -205,7 +206,7 @@ export default function Home() {
           {!data.classes.length && <Empty text="No classes yet. Add your first class to begin." />}
         </Section>}
         {tab === 'Teachers' && <Section title="Teachers" subtitle="Manage staff and their daily teaching limits." count={data.teachers.length} onAdd={() => openForm('teacher')}>
-          {data.teachers.map(item => <ListRow key={item.id} title={item.name} detail={item.maxPerDay + ' maximum periods per day'} onDelete={() => removeItem('teacher', item.id)} />)}
+          {data.teachers.map(item => <ListRow key={item.id} title={item.name} detail={teacherSubjects(item.id) || 'No subject assigned yet'} extra={item.maxPerDay + ' max periods per day'} onDelete={() => removeItem('teacher', item.id)} />)}
           {!data.teachers.length && <Empty text="No teachers yet. Add teachers before assigning subjects." />}
         </Section>}
         {tab === 'Subjects' && <Section title="Subject allocation" subtitle="Assign subjects to classes and teachers, then set weekly periods." count={data.demands.length} onAdd={() => openForm('subject')}>
@@ -286,7 +287,7 @@ const s = StyleSheet.create({
   topbar: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 10 }, brandTitle: { color: COLORS.ink, fontWeight: '900', fontSize: 13, letterSpacing: 1.5 }, brandSub: { color: COLORS.muted, fontSize: 9, letterSpacing: 1.1, marginTop: 3 },
   offline: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: COLORS.tealLight, paddingHorizontal: 9, paddingVertical: 7, borderRadius: 20 }, dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.teal }, offlineText: { color: COLORS.teal, fontSize: 9, fontWeight: '800', letterSpacing: .6 }, headerActions: { alignItems: 'flex-end', gap: 8 }, aboutLink: { color: COLORS.muted, fontSize: 10, fontWeight: '700', paddingRight: 4 },
-  tabs: { paddingHorizontal: 20, gap: 7, paddingBottom: 14 }, tab: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 22, backgroundColor: '#EDEFF2' }, tabActive: { backgroundColor: COLORS.navy }, tabText: { color: COLORS.muted, fontSize: 12, fontWeight: '700' }, tabTextActive: { color: '#fff' },
+  tabs: { flexDirection: 'row', marginHorizontal: 20, marginBottom: 12, borderBottomWidth: 1, borderColor: COLORS.line }, tab: { flex: 1, alignItems: 'center', paddingVertical: 8, borderBottomWidth: 2, borderColor: 'transparent', marginBottom: -1 }, tabActive: { borderColor: COLORS.teal }, tabText: { color: COLORS.muted, fontSize: 11, fontWeight: '600' }, tabTextActive: { color: COLORS.navy, fontWeight: '800' },
   content: { flex: 1 }, contentInner: { paddingHorizontal: 20, paddingBottom: 40 }, eyebrow: { color: COLORS.teal, fontSize: 10, fontWeight: '900', letterSpacing: 1.5, marginTop: 9, marginBottom: 9 },
   heading: { color: COLORS.ink, fontSize: 28, fontWeight: '800', letterSpacing: -.7, lineHeight: 34 }, intro: { color: COLORS.muted, fontSize: 13, lineHeight: 20, marginTop: 8, marginBottom: 18 },
   stats: { flexDirection: 'row', gap: 10, marginBottom: 16 }, stat: { flex: 1, backgroundColor: COLORS.paper, borderRadius: 16, padding: 15, borderWidth: 1, borderColor: COLORS.line }, statValue: { color: COLORS.ink, fontSize: 25, fontWeight: '800' }, statLabel: { color: COLORS.muted, fontSize: 9, fontWeight: '800', letterSpacing: 1, marginTop: 4 },
