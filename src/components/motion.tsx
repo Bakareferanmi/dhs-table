@@ -79,3 +79,44 @@ export function Tabs<T extends string>({ items, value, onChange, color, muted, i
     </View>
   );
 }
+
+/** Native-driven spinning ring + pulsing card shown while the timetable solver runs. */
+export function GeneratingOverlay({ visible, color, bg = '#FFFFFF', ink = '#17212B', label = 'Generating timetable' }: { visible: boolean; color: string; bg?: string; ink?: string; label?: string }) {
+  const spin = useRef(new Animated.Value(0)).current;
+  const pulse = useRef(new Animated.Value(0)).current;
+  const fade = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!visible) {
+      Animated.timing(fade, { toValue: 0, duration: 150, useNativeDriver: true }).start();
+      return;
+    }
+    Animated.timing(fade, { toValue: 1, duration: 180, useNativeDriver: true }).start();
+    spin.setValue(0);
+    pulse.setValue(0);
+    const spinLoop = Animated.loop(Animated.timing(spin, { toValue: 1, duration: 900, easing: Easing.linear, useNativeDriver: true }));
+    const pulseLoop = Animated.loop(Animated.sequence([
+      Animated.timing(pulse, { toValue: 1, duration: 650, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+      Animated.timing(pulse, { toValue: 0, duration: 650, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+    ]));
+    spinLoop.start();
+    pulseLoop.start();
+    return () => { spinLoop.stop(); pulseLoop.stop(); };
+  }, [visible, spin, pulse, fade]);
+
+  if (!visible) return null;
+  const rotate = spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+  const scale = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1.06] });
+
+  return (
+    <Animated.View pointerEvents="auto" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(10, 15, 20, 0.28)', alignItems: 'center', justifyContent: 'center', opacity: fade, zIndex: 50 }]}>
+      <Animated.View style={{ backgroundColor: bg, borderRadius: 20, paddingHorizontal: 28, paddingVertical: 22, alignItems: 'center', gap: 14, shadowColor: '#000', shadowOpacity: 0.16, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 8, transform: [{ scale }] }}>
+        <Animated.View style={{ width: 42, height: 42, borderRadius: 21, borderWidth: 3.5, borderColor: '#E4E9EE', borderTopColor: color, transform: [{ rotate }] }} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Animated.Text style={{ fontSize: 14, fontWeight: '800', color: ink }}>{label}</Animated.Text>
+          <Dots color={color} />
+        </View>
+      </Animated.View>
+    </Animated.View>
+  );
+}

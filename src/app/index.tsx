@@ -7,7 +7,7 @@ import { capacityReport, generateAsync, validate } from '../engine/engine';
 import { COLS, DAY_SHORT, colIndex } from '../engine/layout';
 import type { Level } from '../engine/types';
 import { Logo } from '../components/Logo';
-import { Dots, Pop, Pressy, Rise, Sheet, Tabs } from '../components/motion';
+import { Dots, GeneratingOverlay, Pop, Pressy, Rise, Sheet, Tabs } from '../components/motion';
 import { TimetableSheet, type Picked } from '../components/TimetableSheet';
 import { exportExcel, exportPdf } from '../export/shareExport';
 import type { PdfScope } from '../export/timetableExport';
@@ -165,14 +165,20 @@ export default function Home() {
   const runGenerator = () => {
     if (!canGenerate || busy) return;
     setBusy(true);
-    setTimeout(async () => {   // let the spinner paint first; the solver then yields between attempts so the screen keeps moving
-      try {
-        await persist({ ...data, result: await generateAsync(toInput(data, Date.now() % 100000)) });
-        setGen(g => g + 1);
-        if (!levelTab) setTab('JSS');
-      } catch { Alert.alert('Could not generate', 'Check your subjects and try again.'); }
-      finally { setBusy(false); }
-    }, 60);
+    const started = Date.now();
+    requestAnimationFrame(() => {
+      setTimeout(async () => {   // let the native-driven overlay mount and spin before the JS solver starts
+        try {
+          const nextResult = await generateAsync(toInput(data, Date.now() % 100000));
+          const wait = Math.max(0, 450 - (Date.now() - started));
+          if (wait) await new Promise<void>(res => setTimeout(res, wait));
+          await persist({ ...data, result: nextResult });
+          setGen(g => g + 1);
+          if (!levelTab) setTab('JSS');
+        } catch { Alert.alert('Could not generate', 'Check your subjects and try again.'); }
+        finally { setBusy(false); }
+      }, 80);
+    });
   };
   const runExport = async (kind: 'pdf' | 'xlsx', scope?: PdfScope) => {
     if (!result) return;
@@ -296,6 +302,8 @@ export default function Home() {
           </Pressy>
         </Rise>
       )}
+
+      <GeneratingOverlay visible={busy} color={C.teal} bg={C.bg} ink={C.navy} />
 
       <Sheet visible={open} onClose={close}>
         <View style={[s.sheet, { paddingBottom: insets.bottom + 18 }]}>
