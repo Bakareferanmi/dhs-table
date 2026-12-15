@@ -5,6 +5,7 @@ import { DHS_WEEK } from '../engine/types';
 import { buildPdfHtml, buildWorkbookBytes, cellsFor, levelBlocks } from '../export/timetableExport';
 import { emptyData, loadAppData, removeTeacher, saveAllocation, saveClasses, saveTeacher, teacherLoad, classLoad, toInput, type AppData } from './model';
 import { sampleData } from './sample';
+import { colIndex as colIndexOf } from '../engine/layout';
 
 let passed = 0;
 function ok(cond: unknown, msg: string) { if (!cond) throw new Error('FAIL: ' + msg); passed++; console.log('ok  ' + msg); }
@@ -52,6 +53,49 @@ ok(keep.result !== null, 'rename keeps the timetable');
 const less = apply(saveClasses(withResult, 'senior', base.classes.filter(c => c.level === 'senior' && c.id !== 'ss3-art').map(c => ({ id: c.id, name: c.name }))));
 ok(less.result === null && !less.allocations.some(a => a.classIds.includes('ss3-art')), 'removing a class clears the timetable and strips it from subjects');
 ok('error' in saveClasses(base, 'junior', [{ name: 'A' }, { name: 'a' }]), 'duplicate class names refused');
+
+// ── combined classes and subjects at the same time ──
+{
+  let x = apply(saveTeacher(emptyData(), { name: 'A', maxPerDay: 6, offDays: [] }));
+  for (const n of ['B', 'C', 'D', 'E']) x = apply(saveTeacher(x, { name: n, maxPerDay: 6, offDays: [] }));
+  const [A, B, Cc, D, E] = x.teachers;
+  const sci = ['ss1-science'];
+  x = apply(saveAllocation(x, draft(A.id, 'Physics', 4, sci)));
+  const phy = x.allocations[0].id;
+  x = apply(saveAllocation(x, { ...draft(B.id, 'Chemistry', 1, ['jss1-ruby']), partnerId: phy }));
+  ok(x.allocations[1].periods === 4 && x.allocations[1].classIds[0] === 'ss1-science' && x.allocations[1].group === x.allocations[0].group, 'a subject set to run at the same time takes the partner classes and periods');
+  const bad = saveAllocation(x, { ...draft(A.id, 'Biology', 4, sci), partnerId: phy });
+  ok('error' in bad && bad.error.includes('Physics'), 'a teacher cannot be in two subjects of the same time group');
+  x = apply(saveAllocation(x, { ...draft(Cc.id, 'Biology', 1, sci), partnerId: phy }));
+  ok(x.allocations.length === 3 && new Set(x.allocations.map(a => a.group)).size === 1, 'three subjects can share one time');
+  ok(classLoad(x, 'ss1-science') === 4, 'subjects at the same time count once for the class');
+  const edited = apply(saveAllocation(x, { ...draft(B.id, 'Chemistry', 5, sci), id: x.allocations[1].id, partnerId: phy }));
+  ok(edited.allocations.every(a => a.periods === 5), 'editing one member updates the whole group');
+  const left = apply(saveAllocation(x, { ...draft(B.id, 'Chemistry', 2, sci), id: x.allocations[1].id }));
+  ok(left.allocations[1].group === undefined && left.allocations[0].group !== undefined, 'clearing the partner leaves the group');
+  const two = removeTeacher(x, Cc.id);
+  ok(two.allocations.length === 2 && two.allocations.every(a => a.group), 'removing a member keeps a group of two');
+  ok(removeTeacher(two, B.id).allocations.every(a => !a.group), 'a group of one is dissolved');
+
+  const gin = toInput(x, 1).demands;
+  ok(gin.length === 1 && gin[0].subject === 'Physics / Chemistry / Biology' && gin[0].teacherIds.length === 3, 'a time group is one engine demand with every teacher');
+
+  x = apply(saveAllocation(x, { ...draft(D.id, 'Yoruba', 2, ['jss1-emerald', 'jss1-scarlet', 'jss1-ruby']), together: true }));
+  const y = toInput(x, 1).demands.filter(q => q.subject === 'Yoruba');
+  ok(y.length === 1 && y[0].classIds.length === 3, 'classes taught together are one demand');
+  ok(teacherLoad(x, D.id) === 2, 'a combined lesson counts once for the teacher');
+  ok('error' in saveAllocation(x, { ...draft(E.id, 'Civics', 1, ['jss1-ruby', 'ss1-art']), together: true }), 'classes taught together must share a level');
+  const run = generate(toInput(x, 5));
+  ok(run.unplaced.length === 0 && validate(toInput(x, 5), run).length === 0, 'combined and same-time lessons place without clashes');
+  const yp = run.placements.filter(q => q.subject === 'Yoruba');
+  ok(yp.length === 2 && yp.every(q => q.classIds.length === 3), 'combined Yoruba is placed twice, each for all three classes at once');
+  const blk = levelBlocks(toInput(x, 5), run, 'junior');
+  const cell = blk[yp[0].day].cells[0][colIndexOf(yp[0].period)];
+  ok(cell.k === 'lesson' && cell.rows === 3, 'combined lesson spans three rows on the sheet');
+  const html2 = buildPdfHtml(toInput(x, 5), run, { levels: ['junior', 'senior'], includeTeachers: false });
+  ok(html2.includes('rowspan="3"') && /PHYSICS \/ CHEMISTRY \/ BIOLOGY|PHYS\/CHEM\/BIOL/.test(html2), 'PDF shows the combined cell and the same-time subjects');
+  ok(buildWorkbookBytes(toInput(x, 5), run).length > 5000, 'Excel builds with merged lessons');
+}
 
 // ── migration ──
 ok(loadAppData(null).data.version === 3 && loadAppData('junk').data.classes.length === 15, 'junk loads as an empty v3 school');

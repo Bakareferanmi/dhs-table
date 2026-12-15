@@ -19,6 +19,8 @@ export interface Allocation {
   room?: string;          // lab or hall, one class at a time
   core: boolean;          // prefer early periods
   classIds: string[];
+  together?: boolean;     // the ticked classes (same level) sit in ONE lesson, e.g. JSS 1 Emerald + Scarlet + Ruby
+  group?: string;         // entries with the same group run at the same time, e.g. Physics / Chemistry / Biology in SS 1 Science
 }
 
 export interface AppData { version: 3; classes: SchoolClass[]; teachers: Teacher[]; allocations: Allocation[]; result: Result | null }
@@ -43,21 +45,51 @@ const tidy = (s: string) => s.trim().replace(/\s+/g, ' ');
 export const classesOf = (data: AppData, level: Level) => data.classes.filter(c => c.level === level);
 export const className = (data: AppData, id: string) => data.classes.find(c => c.id === id)?.name ?? id;
 
-/** What the engine needs: one demand per allocation per class. Pass `seed` only when generating. */
+/**
+ * What the engine needs. An entry becomes one demand per class, or one demand for all its classes when they are
+ * taught together. Entries in the same group become ONE demand: their subjects share the slot ("PHYSICS / CHEMISTRY")
+ * and every teacher in the group must be free at that time. Pass `seed` only when generating.
+ */
 export function toInput(data: AppData, seed?: number): Input {
   const known = new Set(data.classes.map(c => c.id));
-  const demands: Demand[] = [];
-  for (const a of data.allocations) for (const classId of a.classIds) {
-    if (!known.has(classId)) continue;
-    demands.push({ id: `${a.id}@${classId}`, subject: a.subject, classIds: [classId], teacherIds: [a.teacherId], periodsPerWeek: a.periods, doubles: a.doubles, roomId: a.room, core: a.core || undefined });
+  const demands: Demand[] = [], done = new Set<string>();
+  for (const a of data.allocations) {
+    if (done.has(a.id)) continue;
+    const members = a.group ? data.allocations.filter(m => m.group === a.group) : [a];
+    members.forEach(m => done.add(m.id));
+    const classIds = a.classIds.filter(c => known.has(c));
+    if (!classIds.length) continue;
+    const subject = members.map(m => m.subject).join(' / ');
+    const teacherIds = [...new Set(members.map(m => m.teacherId))];
+    const roomId = members.map(m => m.room).find(Boolean);
+    const core = members.some(m => m.core) || undefined;
+    const sets = a.together && classIds.length > 1 ? [classIds] : classIds.map(c => [c]);
+    for (const ids of sets) demands.push({ id: `${a.id}@${ids.join('+')}`, subject, classIds: ids, teacherIds, periodsPerWeek: a.periods, doubles: a.doubles, roomId, core });
   }
   return { classes: data.classes, teachers: data.teachers, demands, week: DHS_WEEK, seed, maxMs: 8000 };
 }
 
+/** A group needs two members to mean anything. */
+const tidyGroups = (allocations: Allocation[]): Allocation[] => {
+  const size = new Map<string, number>();
+  for (const a of allocations) if (a.group) size.set(a.group, (size.get(a.group) ?? 0) + 1);
+  return allocations.map(a => (a.group && (size.get(a.group) ?? 0) < 2 ? { ...a, group: undefined } : a));
+};
+
 /** Total periods per week that a teacher has. */
-export const teacherLoad = (data: AppData, teacherId: string) => data.allocations.filter(a => a.teacherId === teacherId).reduce((n, a) => n + a.periods * a.classIds.length, 0);
-/** Periods per week a class has, from all its subjects. */
-export const classLoad = (data: AppData, classId: string) => data.allocations.filter(a => a.classIds.includes(classId)).reduce((n, a) => n + a.periods, 0);
+export const teacherLoad = (data: AppData, teacherId: string) => data.allocations.filter(a => a.teacherId === teacherId).reduce((n, a) => n + a.periods * (a.together ? 1 : a.classIds.length), 0);
+/** Periods per week a class has. Subjects that run at the same time count once. */
+export function classLoad(data: AppData, classId: string) {
+  const seen = new Set<string>();
+  let n = 0;
+  for (const a of data.allocations) {
+    if (!a.classIds.includes(classId)) continue;
+    const key = a.group ?? a.id;
+    if (seen.has(key)) continue;
+    seen.add(key); n += a.periods;
+  }
+  return n;
+}
 
 /** A short label for a set of classes: "JSS", "SS 2", "JSS 1 Ruby, JSS 2 Ruby" ... */
 export function classesLabel(data: AppData, ids: string[]): string {
@@ -76,17 +108,45 @@ export function classesLabel(data: AppData, ids: string[]): string {
 
 // ───────────────────────────── subjects ─────────────────────────────
 
-export interface AllocationDraft { id?: string; subject: string; teacherId: string; periods: number; doubles: number; room: string; core: boolean; classIds: string[] }
+export interface AllocationDraft {
+  id?: string; subject: string; teacherId: string; periods: number; doubles: number; room: string; core: boolean; classIds: string[];
+  together?: boolean;     // teach the ticked classes as one lesson
+  partnerId?: string;     // run at the same time as this entry (Physics beside Chemistry)
+}
 
-/** Add or change a subject entry. Within one class a subject has one teacher, so a second teacher is refused. */
+/**
+ * Add or change a subject entry. Within one class a subject has one teacher, so a second teacher is refused.
+ * Choosing a partner puts the entry in the partner's group: it then takes the partner's classes and periods,
+ * and a teacher cannot be in two subjects of the same group. Editing any member of a group updates the whole group.
+ */
 export function saveAllocation(data: AppData, d: AllocationDraft): { data: AppData } | { error: string } {
   const subject = tidy(d.subject);
   if (!subject) return { error: 'Enter a subject name.' };
   if (!data.teachers.some(t => t.id === d.teacherId)) return { error: 'Choose the teacher.' };
-  const classIds = data.classes.filter(c => d.classIds.includes(c.id)).map(c => c.id);   // keeps class order, drops unknown ids
-  if (!classIds.length) return { error: 'Choose at least one class.' };
-  const periods = clamp(d.periods, 1, WEEK_SLOTS);
+  const self = d.id ? data.allocations.find(a => a.id === d.id) : undefined;
   const rest = d.id ? data.allocations.filter(a => a.id !== d.id) : data.allocations;
+  const partner = d.partnerId ? rest.find(a => a.id === d.partnerId) : undefined;
+  const sameGroup = !!(partner && self?.group && partner.group === self.group);
+
+  let classIds: string[], periods: number, doubles: number, together: boolean, group: string | undefined;
+  if (partner && !sameGroup) {
+    ({ classIds, periods, doubles } = partner);
+    together = !!partner.together;
+    group = partner.group ?? uid('group');
+  } else {
+    classIds = data.classes.filter(c => d.classIds.includes(c.id)).map(c => c.id);   // keeps class order, drops unknown ids
+    if (!classIds.length) return { error: 'Choose at least one class.' };
+    periods = clamp(d.periods, 1, WEEK_SLOTS);
+    doubles = clamp(d.doubles, 0, Math.floor(periods / 2));
+    together = !!d.together && classIds.length > 1;
+    group = partner ? self!.group : undefined;
+  }
+  if (together && new Set(classIds.map(c => data.classes.find(x => x.id === c)?.level)).size > 1) return { error: 'Classes taught together must be in the same level.' };
+  if (group) {
+    const mates = rest.filter(a => a.group === group || a.id === partner?.id);
+    const clash = mates.find(m => m.teacherId === d.teacherId);
+    if (clash) return { error: `${data.teachers.find(t => t.id === d.teacherId)!.name} already has ${clash.subject} at that time.` };
+  }
   for (const classId of classIds) {
     const other = rest.find(a => a.classIds.includes(classId) && norm(a.subject) === norm(subject));
     if (other) {
@@ -96,12 +156,14 @@ export function saveAllocation(data: AppData, d: AllocationDraft): { data: AppDa
   }
   const typed = tidy(d.room);
   const room = typed ? (rest.map(a => a.room).find(r => r && norm(r) === norm(typed)) ?? typed) : undefined;   // 'ict lab' and 'ICT Lab' are one room
-  const next: Allocation = { id: d.id ?? uid('sub'), subject, teacherId: d.teacherId, periods, doubles: clamp(d.doubles, 0, Math.floor(periods / 2)), room, core: d.core, classIds };
-  const allocations = d.id && data.allocations.some(a => a.id === d.id) ? data.allocations.map(a => (a.id === d.id ? next : a)) : [...data.allocations, next];
-  return { data: { ...data, allocations, result: null } };
+  const next: Allocation = { id: d.id ?? uid('sub'), subject, teacherId: d.teacherId, periods, doubles, room, core: d.core, classIds, together: together || undefined, group };
+  let allocations = self ? data.allocations.map(a => (a.id === self.id ? next : a)) : [...data.allocations, next];
+  if (group) allocations = allocations.map(a => (a.id !== next.id && (a.group === group || a.id === partner?.id)
+    ? { ...a, group, classIds, periods, doubles, together: together || undefined } : a));
+  return { data: { ...data, allocations: tidyGroups(allocations), result: null } };
 }
 
-export const removeAllocation = (data: AppData, id: string): AppData => ({ ...data, allocations: data.allocations.filter(a => a.id !== id), result: null });
+export const removeAllocation = (data: AppData, id: string): AppData => ({ ...data, allocations: tidyGroups(data.allocations.filter(a => a.id !== id)), result: null });
 
 // ───────────────────────────── teachers ─────────────────────────────
 
@@ -124,7 +186,7 @@ export function saveTeacher(data: AppData, draft: TeacherDraft): { data: AppData
 export const removeTeacher = (data: AppData, teacherId: string): AppData => ({
   ...data,
   teachers: data.teachers.filter(t => t.id !== teacherId),
-  allocations: data.allocations.filter(a => a.teacherId !== teacherId),
+  allocations: tidyGroups(data.allocations.filter(a => a.teacherId !== teacherId)),
   result: null,
 });
 
@@ -155,7 +217,7 @@ export function saveClasses(data: AppData, level: Level, drafts: ClassDraft[]): 
   const added = next.some(c => !own.has(c.id));
   const classes = level === 'junior' ? [...next, ...data.classes.filter(c => c.level === 'senior')] : [...data.classes.filter(c => c.level === 'junior'), ...next];
   const allocations = data.allocations.map(a => ({ ...a, classIds: a.classIds.filter(c => !removed.includes(c)) })).filter(a => a.classIds.length);
-  return { data: { ...data, classes, allocations, result: removed.length || added ? null : data.result } };
+  return { data: { ...data, classes, allocations: tidyGroups(allocations), result: removed.length || added ? null : data.result } };
 }
 
 // ───────────────────────────── loading saved data ─────────────────────────────
@@ -179,7 +241,7 @@ export function loadAppData(raw: unknown): { data: AppData; migrated: boolean } 
   if (r.version === 3) {
     const classes: SchoolClass[] = Array.isArray(r.classes) ? r.classes.filter(isClass) : defaultClasses();
     const allocations: Allocation[] = Array.isArray(r.allocations) ? r.allocations.filter((a: any) => a && hasTeacher(a.teacherId) && Array.isArray(a.classIds)) : [];
-    return { data: { version: 3, classes, teachers, allocations, result: r.result ?? null }, migrated: false };
+    return { data: { version: 3, classes, teachers, allocations: tidyGroups(allocations), result: r.result ?? null }, migrated: false };
   }
 
   const demands: any[] = Array.isArray(r.demands) ? r.demands : [];

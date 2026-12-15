@@ -38,14 +38,21 @@ function Vertical({ w, h, children }: { w: number; h: number; children: string }
 }
 
 function SheetImpl({ classes, result, onPick }: { classes: SchoolClass[]; result: Result | null; onPick: (p: Picked) => void }) {
-  const byRow = useMemo(() => {
-    const m = new Map<string, Placement[]>();
+  // Lessons per day. A lesson taught to several classes is one box across their neighbouring rows.
+  const byDay = useMemo(() => {
+    const m = new Map<number, { p: Placement; r: number; rows: number; names: string }[]>();
     for (const p of result?.placements ?? []) {
-      const k = p.classIds[0] + '|' + p.day;
-      (m.get(k) ?? m.set(k, []).get(k)!).push(p);
+      const rows = classes.map((c, r) => (p.classIds.includes(c.id) ? r : -1)).filter(r => r >= 0);
+      for (let k = 0; k < rows.length;) {
+        let len = 1;
+        while (k + len < rows.length && rows[k + len] === rows[k] + len) len++;
+        const names = classes.slice(rows[k], rows[k] + len).map(c => c.name).join(', ');
+        (m.get(p.day) ?? m.set(p.day, []).get(p.day)!).push({ p, r: rows[k], rows: len, names });
+        k += len;
+      }
     }
     return m;
-  }, [result]);
+  }, [result, classes]);
   const bodyH = classes.length * ROW_H;
 
   return (
@@ -90,12 +97,12 @@ function SheetImpl({ classes, result, onPick }: { classes: SchoolClass[]; result
 
                   {ECA_FROM >= 0 && <View style={[s.closed, { left: X[ECA_FROM], width: TOTAL_W - X[ECA_FROM], height: bodyH, backgroundColor: C.soft }]}><Text style={[s.closedText, { color: C.muted, fontSize: 13 }]}>{ECA_LABEL}</Text></View>}
 
-                  {classes.map((c, r) => (byRow.get(c.id + '|' + d) ?? []).map(p => (
-                    <Pressable key={p.demandId + p.period} onPress={() => onPick({ placement: p, className: c.name })}
-                      style={[s.lesson, { left: X[colIndex(p.period)] + 1, top: r * ROW_H + 1, width: CELL_W * p.span - 2, height: ROW_H - 2 }]}>
-                      <Text numberOfLines={2} style={s.lessonText}>{p.subject}</Text>
+                  {(byDay.get(d) ?? []).map(({ p, r, rows, names }) => (
+                    <Pressable key={p.demandId + p.period + r} onPress={() => onPick({ placement: p, className: names })}
+                      style={[s.lesson, { left: X[colIndex(p.period)] + 1, top: r * ROW_H + 1, width: CELL_W * p.span - 2, height: ROW_H * rows - 2 }]}>
+                      <Text numberOfLines={3} style={[s.lessonText, p.subject.includes(' / ') && { fontSize: 8, lineHeight: 10 }]}>{p.subject.replace(/ \/ /g, '\n')}</Text>
                     </Pressable>
-                  )))}
+                  ))}
                 </View>
               </Rise>
             );

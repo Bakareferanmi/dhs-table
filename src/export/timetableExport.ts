@@ -4,7 +4,7 @@
 // a column per period, the three breaks as vertical columns, GAMES on Wednesday and extra curriculum
 // activities on Friday. Teachers get a plain days-by-periods page each.
 import * as XLSX from 'xlsx-js-style';
-import { COLS, DAY_LONG, ECA_LABEL, LEVEL_TITLE, colIndex } from '../engine/layout';
+import { COLS, DAY_LONG, ECA_LABEL, LEVEL_TITLE, colIndex, fitLabel } from '../engine/layout';
 import { DHS_WEEK, type Input, type Level, type Result, type SchoolClass, type Week } from '../engine/types';
 
 export const SCHOOL_NAME = 'Damiland High School';
@@ -24,7 +24,7 @@ const teachersWithClasses = (input: Input, result: Result) => input.teachers.fil
 export type Spec =
   | { k: 'skip' }
   | { k: 'empty' }
-  | { k: 'lesson'; text: string; cols: number }
+  | { k: 'lesson'; text: string; cols: number; rows: number }
   | { k: 'break'; text: string; rows: number }
   | { k: 'closed'; text: string; rows: number; cols: number; eca: boolean };
 
@@ -51,14 +51,18 @@ export function levelBlocks(input: Input, result: Result, level: Level): DayBloc
       const from = colIndex(week.periodsPerDay[d] + 1);
       cover(0, from, n, COLS.length - from, { k: 'closed', text: ECA_LABEL, rows: n, cols: COLS.length - from, eca: true });
     }
-    classes.forEach((c, r) => {
-      for (const p of result.placements) {
-        if (p.day !== d || p.classIds[0] !== c.id) continue;
-        const i = colIndex(p.period);
-        cells[r][i] = { k: 'lesson', text: p.subject, cols: p.span };
-        if (p.span === 2) cells[r][i + 1] = { k: 'skip' };
+    // A lesson shared by several classes (taught together) is one cell across their neighbouring rows.
+    for (const p of result.placements) {
+      if (p.day !== d) continue;
+      const rows = classes.map((c, r) => (p.classIds.includes(c.id) ? r : -1)).filter(r => r >= 0);
+      const i = colIndex(p.period);
+      for (let k = 0; k < rows.length;) {
+        let len = 1;
+        while (k + len < rows.length && rows[k + len] === rows[k] + len) len++;
+        cover(rows[k], i, len, p.span, { k: 'lesson', text: p.subject, cols: p.span, rows: len });
+        k += len;
       }
-    });
+    }
     return { day, classes, cells };
   });
 }
@@ -138,7 +142,7 @@ function levelPage(input: Input, result: Result, level: Level, foot: string): st
     for (const sp of b.cells[r]) {
       if (sp.k === 'skip') continue;
       if (sp.k === 'empty') tds.push('<td></td>');
-      else if (sp.k === 'lesson') tds.push(`<td class="l"${sp.cols === 2 ? ' colspan="2"' : ''}>${esc(sp.text)}</td>`);
+      else if (sp.k === 'lesson') tds.push(`<td class="l"${sp.cols === 2 ? ' colspan="2"' : ''}${sp.rows > 1 ? ` rowspan="${sp.rows}"` : ''}>${esc(fitLabel(sp.text, sp.cols * 15))}</td>`);
       else if (sp.k === 'break') tds.push(`<td class="brk" rowspan="${sp.rows}"><div class="v">${sp.text}</div></td>`);
       else tds.push(`<td class="${sp.eca ? 'eca' : 'gm'}" rowspan="${sp.rows}"${sp.cols > 1 ? ` colspan="${sp.cols}"` : ''}>${esc(sp.text)}</td>`);
     }
@@ -234,7 +238,7 @@ function levelSheet(input: Input, result: Result, level: Level): XLSX.WorkSheet 
       b.cells[r].forEach((sp, i) => {
         if (sp.k === 'skip') { cells.push(''); st.push(i && COLS[i].kind === 'break' ? ST.brk : ST.empty); return; }
         if (sp.k === 'empty') { cells.push(''); st.push(ST.empty); return; }
-        if (sp.k === 'lesson') { cells.push(sp.text); st.push(ST.lesson); if (sp.cols === 2) merges.push({ s: { r: r0 + r, c: i + 2 }, e: { r: r0 + r, c: i + 3 } }); return; }
+        if (sp.k === 'lesson') { cells.push(fitLabel(sp.text, sp.cols * 22)); st.push(ST.lesson); if (sp.cols === 2 || sp.rows > 1) merges.push({ s: { r: r0 + r, c: i + 2 }, e: { r: r0 + r + sp.rows - 1, c: i + 1 + sp.cols } }); return; }
         if (sp.k === 'break') { cells.push(sp.text); st.push(ST.brk); merges.push({ s: { r: r0, c: i + 2 }, e: { r: r0 + sp.rows - 1, c: i + 2 } }); return; }
         cells.push(sp.text); st.push(sp.eca ? ST.eca : ST.games);
         merges.push({ s: { r: r0, c: i + 2 }, e: { r: r0 + sp.rows - 1, c: i + sp.cols + 1 } });

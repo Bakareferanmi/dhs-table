@@ -49,3 +49,9 @@ export function defaultClasses(): SchoolClass[] {
   for (const y of [1, 2, 3]) for (const [key, arm] of [['science', 'Science'], ['art', 'Art/Com']]) out.push({ id: `ss${y}-${key}`, name: `SS ${y} ${arm}`, level: 'senior' });
   return out;
 }
+
+/** Shortens "PHYSICS / CHEMISTRY / BIOLOGY" for print cells: whole names when they fit, else 4 letters or initials. */
+export function fitLabel(text: string, limit: number): string {
+  if (text.length <= limit || !text.includes(' / ')) return text;
+  return text.split(' / ').map(w => { const words = w.trim().split(/\s+/); return words.length > 1 ? words.map(x => x[0]).join('') : w.slice(0, 4); }).join('/').toUpperCase();
+}

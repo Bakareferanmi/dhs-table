@@ -51,6 +51,8 @@ export default function Home() {
   const [room, setRoom] = useState('');
   const [core, setCore] = useState(false);
   const [classIds, setClassIds] = useState<string[]>([]);
+  const [together, setTogether] = useState(false);
+  const [partnerId, setPartnerId] = useState<string | undefined>(undefined);
   const [more, setMore] = useState(false);
   const [drafts, setDrafts] = useState<Draft[]>([]);
 
@@ -107,7 +109,9 @@ export default function Home() {
     setName(a?.subject ?? ''); setTeacherId(a?.teacherId ?? opts.teacherId ?? '');
     setPeriods(a?.periods ?? 3); setDoubles(a?.doubles ?? 0); setRoom(a?.room ?? ''); setCore(a?.core ?? false);
     setClassIds(a?.classIds ?? classesOf(data, lvl).map(c => c.id));
-    setMore(!!(a && (a.doubles || a.room || a.core)));
+    setTogether(!!a?.together);
+    setPartnerId(a?.group ? data.allocations.find(x => x.id !== a.id && x.group === a.group)?.id : undefined);
+    setMore(!!(a && (a.doubles || a.room || a.core || a.together || a.group)));
     show({ kind: 'subject', id: opts.id });
   };
   const openClasses = (level: Level) => {
@@ -134,7 +138,7 @@ export default function Home() {
     }
     const res = form.kind === 'teacher'
       ? saveTeacher(data, { id: form.id, name, maxPerDay: maxDay, offDays })
-      : saveAllocation(data, { id: form.id, subject: name, teacherId, periods, doubles, room, core, classIds });
+      : saveAllocation(data, { id: form.id, subject: name, teacherId, periods, doubles, room, core, classIds, together, partnerId });
     if ('error' in res) { Alert.alert('Check this', res.error); return; }
     await persist(res.data); close();
   };
@@ -244,7 +248,7 @@ export default function Home() {
               <Pressy onPress={() => openSubject({ id: a.id })} scale={0.985} style={s.row}>
                 <View style={{ flex: 1 }}>
                   <Text style={s.name}>{a.subject}</Text>
-                  <Text style={s.sub} numberOfLines={1}>{teacherName(a.teacherId)} · {classesLabel(data, a.classIds)}</Text>
+                  <Text style={s.sub} numberOfLines={1}>{teacherName(a.teacherId)} · {classesLabel(data, a.classIds)}{a.together ? ' · together' : ''}{a.group ? ' · with ' + data.allocations.filter(x => x.group === a.group && x.id !== a.id).map(x => x.subject).join(', ') : ''}</Text>
                 </View>
                 <Text style={s.num}>{a.periods}</Text>
               </Pressy>
@@ -319,7 +323,21 @@ export default function Home() {
               {more && <Rise distance={8}>
                 <Stepper label="Doubles" value={doubles} min={0} max={Math.floor(periods / 2)} onChange={setDoubles} />
                 <TextInput value={room} onChangeText={setRoom} placeholder="Lab (optional)" placeholderTextColor={C.muted} style={[s.input, { marginTop: 10 }]} />
-                <View style={[s.chips, { marginTop: 10 }]}><Chip label="Mornings first" on={core} onPress={() => setCore(!core)} /></View>
+                <View style={[s.chips, { marginTop: 10 }]}>
+                  <Chip label="Mornings first" on={core} onPress={() => setCore(!core)} />
+                  {classIds.length > 1 && !partnerId && <Chip label="Classes together" on={together} onPress={() => setTogether(!together)} />}
+                </View>
+                {(() => {
+                  const mates = data.allocations.filter(x => x.id !== form?.id && x.classIds.some(c => classIds.includes(c)));
+                  if (!mates.length) return null;
+                  return <>
+                    <Text style={[s.label, { marginTop: 12 }]}>Same time as</Text>
+                    <View style={s.chips}>{mates.map(x => <Chip key={x.id} label={`${x.subject} · ${classesLabel(data, x.classIds)}`} on={partnerId === x.id} onPress={() => {
+                      if (partnerId === x.id) { setPartnerId(undefined); return; }
+                      setPartnerId(x.id); setClassIds(x.classIds); setPeriods(x.periods); setDoubles(x.doubles); setTogether(!!x.together);
+                    }} />)}</View>
+                  </>;
+                })()}
               </Rise>}
             </>}
 

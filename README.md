@@ -9,6 +9,8 @@ DHS Table is an offline-first timetable planner for Damiland High School, built 
 - Teachers own their subjects. A teacher has a name, a daily limit, optional days off, and any number of subjects, in JSS and SS.
 - A subject has one **Periods** number. Tick the classes it applies to (or all JSS or all SS) and it is placed that many times a week in each.
 - In one class a subject has exactly one teacher. A second teacher is refused.
+- **Classes together** (More in the subject form): JSS 1 Emerald, Scarlet and Ruby can share one lesson of a subject. It is one box across their rows, and the teacher is counted once.
+- **Same time as** (More in the subject form): SS Science, Art and Commercial subjects can run in the same period with different teachers, for example Physics / Chemistry / Biology. They share the slot and every teacher must be free then.
 - Generates JSS and SS together, so no teacher is ever in two places at once. Labs are never double-booked.
 - Exports PDF (the two sheets, plus optional teacher pages) and Excel (JSS, SS, Teachers, Summary).
 - Saves locally in SQLite and works offline. Updates arrive through EAS Update.
