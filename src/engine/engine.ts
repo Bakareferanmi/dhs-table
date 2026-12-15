@@ -16,7 +16,9 @@ function rng(seed: number) {
 
 interface Unit { idx: number; d: Demand; span: 1 | 2; cap: number; locked: boolean }
 
-export function slotsPerWeek(week: Week) { return week.periodsPerDay.reduce((a, b) => a + b, 0); }
+const blockedOn = (week: Week, day: number) => (week.blocked ?? []).filter(b => b.day === day).length;
+/** Periods a class can really use in a week: every period minus the closed ones (Games). */
+export function slotsPerWeek(week: Week) { return week.periodsPerDay.reduce((a, b, d) => a + b - blockedOn(week, d), 0); }
 
 export function capacityReport(input: Input): CapacityReport {
   const week = input.week ?? DHS_WEEK;
@@ -30,7 +32,7 @@ export function capacityReport(input: Input): CapacityReport {
     slotsPerWeek: total,
     classes: input.classes.map(c => { const n = cn.get(c.id) ?? 0; return { classId: c.id, needed: n, over: Math.max(0, n - total) }; }),
     teachers: input.teachers.map(t => {
-      const avail = week.periodsPerDay.reduce((s, p, d) => s + ((t.offDays ?? []).includes(d) ? 0 : Math.min(p, t.maxPerDay)), 0);
+      const avail = week.periodsPerDay.reduce((s, p, d) => s + ((t.offDays ?? []).includes(d) ? 0 : Math.min(p - blockedOn(week, d), t.maxPerDay)), 0);
       const n = tn.get(t.id) ?? 0;
       return { teacherId: t.id, needed: n, available: avail, over: Math.max(0, n - avail) };
     }),
@@ -48,6 +50,7 @@ export function generate(input: Input): Result {
   const teacherById = new Map(input.teachers.map(t => [t.id, t]));
   const blockOf = new Map<number, number>();
   week.blocks.forEach((b, i) => b.forEach(p => blockOf.set(p, i)));
+  const closed = new Set((week.blocked ?? []).map(b => sid(b.day, b.period)));
 
   // Teachers who work across both levels are "shared" and are placed first.
   const levelOf = new Map(input.classes.map(c => [c.id, c.level]));
@@ -80,6 +83,7 @@ export function generate(input: Input): Result {
     valid(u: Unit, day: number, p: number) {
       if (p < 1 || p + u.span - 1 > week.periodsPerDay[day]) return false;
       if (u.span === 2 && blockOf.get(p) !== blockOf.get(p + 1)) return false;
+      for (let i = 0; i < u.span; i++) if (closed.has(sid(day, p + i))) return false;
       return !u.d.teacherIds.some(t => teacherById.get(t)?.offDays?.includes(day));
     }
     free(u: Unit, day: number, p: number, relax = false) {
@@ -122,7 +126,7 @@ export function generate(input: Input): Result {
       if (coreEarly) s += u.d.core ? (p - 1) * 3 : p <= 3 ? 1 : 0;
       for (const c of u.d.classIds) {
         const used = this.busy(this.cls, c).slice(day * STRIDE, day * STRIDE + week.periodsPerDay[day]).filter(x => x !== -1).length;
-        s += (used / week.periodsPerDay[day]) * 6 / u.d.classIds.length;
+        s += (used / (week.periodsPerDay[day] - blockedOn(week, day))) * 6 / u.d.classIds.length;
         const sj = this.arr(this.csDay, c + '|' + u.d.subject, DAYS);
         if ((day > 0 && sj[day - 1]) || (day < 4 && sj[day + 1])) s += 1.5;
       }
@@ -142,7 +146,9 @@ export function generate(input: Input): Result {
     b.put(u, bd, bp); return true;
   }
 
-  function eject(b: Board, u: Unit) {
+  /** Make room for `u` by moving the one session that is in the way. If that session cannot go anywhere else,
+   *  move the one blocking it, and so on (a chain up to 3 deep). `moved` holds sessions already shifted in this chain. */
+  function eject(b: Board, u: Unit, depth = 0, moved: Set<number> = new Set()): boolean {
     const cands: { day: number; p: number; v: Unit }[] = [];
     for (let d = 0; d < DAYS; d++) for (let p = 1; p <= week.periodsPerDay[d]; p++) {
       if (!b.valid(u, d, p)) continue;
@@ -153,15 +159,16 @@ export function generate(input: Input): Result {
         u.d.teacherIds.forEach(t => { const x = b.busy(b.tch, t)[s]; if (x !== -1) hit.add(x); });
         if (u.d.roomId) { const x = b.busy(b.room, u.d.roomId)[s]; if (x !== -1) hit.add(x); }
       }
-      if (hit.size === 1) { const v = units[[...hit][0]]; if (!v.locked) cands.push({ day: d, p, v }); }
+      if (hit.size === 1) { const v = units[[...hit][0]]; if (!v.locked && !moved.has(v.idx)) cands.push({ day: d, p, v }); }
     }
     for (let i = cands.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [cands[i], cands[j]] = [cands[j], cands[i]]; }
-    for (const c of cands.slice(0, 16)) {
+    for (const c of cands.slice(0, depth === 0 ? 16 : 8)) {
       const old = { ...b.at[c.v.idx] };
       b.take(c.v);
       if (!b.free(u, c.day, c.p)) { b.put(c.v, old.day, old.period); continue; }
       b.put(u, c.day, c.p);
       if (greedy(b, c.v)) return true;
+      if (depth < 2 && eject(b, c.v, depth + 1, new Set(moved).add(u.idx))) return true;
       b.take(u); b.put(c.v, old.day, old.period);
     }
     return false;
@@ -216,10 +223,12 @@ export function generate(input: Input): Result {
 export function validate(input: Input, r: Result): string[] {
   const week = input.week ?? DHS_WEEK, bad: string[] = [], seen = new Map<string, string>();
   const tById = new Map(input.teachers.map(t => [t.id, t])), tDay = new Map<string, number>();
+  const closed = new Set((week.blocked ?? []).map(b => `${b.day}.${b.period}`));
   for (const p of r.placements) {
     if (p.period < 1 || p.period + p.span - 1 > week.periodsPerDay[p.day]) bad.push(`${p.demandId}: outside the school day`);
     for (let i = 0; i < p.span; i++) {
       const slot = `${p.day}.${p.period + i}`;
+      if (closed.has(slot)) bad.push(`${p.demandId}: placed in a closed period (${slot})`);
       const keys = [...p.classIds.map(c => `class ${c}`), ...p.teacherIds.map(t => `teacher ${t}`), ...(p.roomId ? [`room ${p.roomId}`] : [])];
       for (const k of keys) { const kk = `${k}@${slot}`; if (seen.has(kk)) bad.push(`CLASH ${k} at ${slot}: ${seen.get(kk)} and ${p.demandId}`); seen.set(kk, p.demandId); }
     }

@@ -4,22 +4,21 @@ DHS Table is an offline-first timetable planner for Damiland High School, built 
 
 ## What it does
 
-- Keeps two timetables: one for JSS and one for SS. Every JSS class follows the JSS timetable and every SS class follows the SS timetable.
-- Teachers own their subjects. A teacher has a name, a daily limit, optional days off, and any number of subjects.
-- A teacher can teach in both JSS and SS. Each subject has its own weekly periods in each level.
-- Each subject has exactly one teacher in each timetable. Adding a subject that another teacher already takes in that level is refused.
-- Everything can be edited: tap a teacher's card to edit it, tap a subject chip or a row in Subjects to change its teacher, periods, doubles or lab.
-- Generates both timetables in one run, so no teacher is ever in two places at once, even across JSS and SS. Labs and rooms are never double-booked.
-- Checks the result for clashes and shows the check on the Timetable tab.
-- Exports PDF and Excel (JSS, SS and per-teacher timetables).
-- Saves everything locally in SQLite. The app works without an internet connection.
-- Receives JavaScript and asset updates through EAS Update.
+- Prints the school's real sheets: **JUNIOR TIME TABLE** and **SENIOR TIME TABLE 2026/2027**. One block per day, one row per class, the real period times, SHORT, LONG and LUNCH breaks as vertical columns, GAMES on Wednesday 4th and 5th, and EXTRA CURRICULUM ACTIVITIES on Friday after 5th.
+- Classes: JSS 1 to 3 (Emerald, Scarlet, Ruby) and SS 1 to 3 (Science, Art/Com). Rename, add or remove classes from the Classes button.
+- Teachers own their subjects. A teacher has a name, a daily limit, optional days off, and any number of subjects, in JSS and SS.
+- A subject has one **Periods** number. Tick the classes it applies to (or all JSS or all SS) and it is placed that many times a week in each.
+- In one class a subject has exactly one teacher. A second teacher is refused.
+- Generates JSS and SS together, so no teacher is ever in two places at once. Labs are never double-booked.
+- Exports PDF (the two sheets, plus optional teacher pages) and Excel (JSS, SS, Teachers, Summary).
+- Saves locally in SQLite and works offline. Updates arrive through EAS Update.
+- The screen is minimal and animated using only React Native's built-in Animated API (no new native modules).
 
 ## Timetable rules
 
-The generator models Monday to Thursday as 9 periods and Friday as 5 periods (41 weekly slots per timetable). Double periods cannot cross breaks after periods 3, 5 or 8. A subject is placed at most once a day unless it has a double period.
+Monday to Thursday have 9 periods, Friday 5, and Wednesday 4th and 5th are Games, so each class has 39 teaching periods a week. Double periods never cross a break. A subject is placed at most once a day unless it has a double.
 
-The scheduling engine lives in `src/engine/`. The data rules (teachers, subjects, one teacher per subject, migration) live in `src/data/model.ts`. The app interface lives in `src/app/`.
+Layout and times: `src/engine/layout.ts`. Scheduler (greedy placement plus an ejection-chain repair, restarted with different seeds): `src/engine/`. Data rules and migration: `src/data/model.ts`. Screens: `src/app/`. Sheet drawing: `src/components/TimetableSheet.tsx`.
 
 ## Run locally
 
@@ -37,16 +36,15 @@ npm run check
 
 ## First-time setup
 
-1. Add teachers. Set each teacher's daily limit and any days off.
-2. On each teacher's card, tap **＋ Subject**. Enter the subject, then its periods per week in JSS and in SS (0 where it is not taught).
-3. Generate the timetables.
-4. Open Timetable and switch between JSS and SS.
+1. Add teachers.
+2. Add subjects: name, teacher, periods per week, and the classes it applies to.
+3. Tap **Generate**, then open the JSS and SS tabs.
 
-Use **Load DHS sample setup** on the home screen to fill in sample teachers and subjects. Loading the sample replaces the current setup on the device.
+Use **Load sample** on the Teachers tab to try a made-up school. It replaces the current setup on the device.
 
 ## Upgrading from the class-by-class version
 
-The first release stored one timetable per class. On first open, saved data is converted automatically: allocations are merged by level and subject (the largest weekly periods and the first teacher are kept), and the old generated timetable is discarded. Check the subject totals on the Subjects tab, then generate again.
+Saved data from earlier versions is converted on first open. Subjects that share teacher, periods and room are grouped into one entry for their classes, a second teacher for the same subject in the same class is dropped, and the old generated timetable is discarded. Check the Subjects tab, then generate again.
 
 ## Local storage
 

@@ -12,7 +12,7 @@ async function share(uri: string, mimeType: string, UTI: string, dialogTitle: st
   await Sharing.shareAsync(uri, { mimeType, UTI, dialogTitle });
 }
 
-/** Landscape A4 (842 x 595 px at 72 dpi), one page per class, then optionally one per teacher. */
+/** Landscape A4 (842 x 595 px at 72 dpi): the JSS and SS sheets as printed, then optionally one page per teacher. */
 export async function exportPdf(input: Input, result: Result, scope: PdfScope, fileName: string) {
   const { uri } = await Print.printToFileAsync({ html: buildPdfHtml(input, result, scope), width: 842, height: 595 });
   let out = uri;

@@ -21,12 +21,16 @@ export interface Demand {
   core?: boolean;         // prefer early periods
 }
 
-/** Periods in each day, and the blocks a double period may not cross (breaks sit between blocks). */
-export interface Week { periodsPerDay: number[]; blocks: number[][] }
+/** A period nobody can be scheduled in (Games). `label` is what the timetable shows there. */
+export interface Blocked { day: number; period: number; label: string }
+
+/** Periods in each day, the blocks a double period may not cross (breaks sit between blocks), and periods that are closed to lessons. */
+export interface Week { periodsPerDay: number[]; blocks: number[][]; blocked?: Blocked[] }
 
 export const DHS_WEEK: Week = {
-  periodsPerDay: [9, 9, 9, 9, 5],            // Friday ends after period 5
-  blocks: [[1, 2, 3], [4, 5], [6, 7, 8], [9]], // breaks after 3, 5 (lunch) and 8
+  periodsPerDay: [9, 9, 9, 9, 5],            // Friday ends after period 5, then extra curriculum activities
+  blocks: [[1, 2, 3], [4, 5], [6, 7, 8], [9]], // short break after 3, long break after 5, lunch break after 8
+  blocked: [{ day: 2, period: 4, label: 'GAMES' }, { day: 2, period: 5, label: 'GAMES' }], // Wednesday 4th and 5th
 };
 
 export interface Placement {

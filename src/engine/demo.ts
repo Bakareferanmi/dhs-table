@@ -1,25 +1,22 @@
 import { generate, validate } from './engine';
-import { sampleSchool } from './sample';
-import { grid, header } from './views';
+import { sampleData } from '../data/sample';
+import { classLoad, teacherLoad, toInput } from '../data/model';
 
-const input = sampleSchool();
+const data = sampleData();
+const input = toInput(data, 7);
 const r = generate(input);
 const over = r.capacity.classes.filter(c => c.over > 0);
-const both = input.teachers.filter(t => new Set(input.demands.filter(d => d.teacherIds.includes(t.id)).flatMap(d => d.classIds)).size > 1);
-console.log(`timetables ${input.classes.map(c => c.name).join(' + ')}, teachers ${input.teachers.length} (${both.length} teach both JSS and SS), subject allocations ${input.demands.length}`);
+console.log(`classes ${data.classes.length}, teachers ${data.teachers.length}, subject entries ${data.allocations.length}, sessions to place ${input.demands.reduce((n, d) => n + d.periodsPerWeek, 0)}`);
+console.log(`class loads: ${[...new Set(data.classes.map(c => classLoad(data, c.id)))].join(', ')}   teacher loads: ${data.teachers.map(t => teacherLoad(data, t.id)).join(' ')}`);
 console.log(`over capacity: ${over.length ? over.map(c => `${c.classId} by ${c.over}`).join(', ') : 'none'}`);
-console.log(`placed ${r.placements.length} sessions, unplaced ${r.unplaced.length}, ${r.stats.attempts} attempts, ${r.stats.ms} ms`);
+console.log(`placed ${r.placements.length}, unplaced ${r.unplaced.length}, ${r.stats.attempts} attempts, ${r.stats.ms} ms`);
 const problems = validate(input, r);
 console.log(problems.length ? `PROBLEMS: ${problems.slice(0, 5).join('; ')}` : 'validation: no clashes');
 
-for (const level of ['JSS', 'SS']) console.log(`\n${level} timetable\n` + header + '\n' + grid(input, r, { classId: level }).join('\n'));
-const shared = both[0];
-console.log(`\nTeacher: ${shared.name} (teaches JSS and SS)\n` + header + '\n' + grid(input, r, { teacherId: shared.id }).join('\n'));
-
-let fails = 0, worst = 0;
+let fails = 0, worst = 0, sum = 0;
 for (let seed = 1; seed <= 20; seed++) {
-  const i2 = { ...input, seed }, r2 = generate(i2);
-  worst = Math.max(worst, r2.stats.ms);
+  const i2 = toInput(data, seed), r2 = generate(i2);
+  worst = Math.max(worst, r2.stats.ms); sum += r2.stats.ms;
   if (r2.unplaced.length || validate(i2, r2).length) fails++;
 }
-console.log(`\n20 seeds: ${fails} failures, slowest ${worst} ms`);
+console.log(`20 seeds: ${fails} failures, average ${Math.round(sum / 20)} ms, slowest ${worst} ms`);
