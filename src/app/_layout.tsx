@@ -8,7 +8,7 @@ export default function Layout() {
   return (
     <SQLiteProvider databaseName={DATABASE_NAME} onInit={initialiseDatabase}>
       <StatusBar style="dark" />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#F6F7F9' } }} />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#FFFFFF' } }} />
       <UpdateBanner />
     </SQLiteProvider>
   );

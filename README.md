@@ -4,20 +4,23 @@ DHS Table is an offline-first timetable planner for Damiland High School, built 
 
 ## What it does
 
-- Manage junior and senior classes.
-- Add teachers and set daily teaching limits.
-- Allocate subjects, teachers, classes, weekly periods and double sessions.
-- Generate a five-day timetable using the existing pure TypeScript scheduling engine.
-- View generated class timetables, with Friday ending after period 5.
-- Check generated placements for teacher, class and room clashes.
-- Save setup and generated schedules locally in SQLite. The app works without an internet connection.
-- Receive JavaScript and asset updates through EAS Update.
+- Prints the school's real sheets: **JUNIOR TIME TABLE** and **SENIOR TIME TABLE 2026/2027**. One block per day, one row per class, the real period times, SHORT, LONG and LUNCH breaks as vertical columns, GAMES on Wednesday 4th and 5th, and EXTRA CURRICULUM ACTIVITIES on Friday after 5th.
+- Classes: JSS 1 to 3 (Emerald, Scarlet, Ruby) and SS 1 to 3 (Science, Art/Com). Rename, add or remove classes from the Classes button.
+- Teachers own their subjects. A teacher has a name, a daily limit, optional days off, and any number of subjects, in JSS and SS.
+- A subject has one **Periods** number. Tick the classes it applies to (or all JSS or all SS) and it is placed that many times a week in each.
+- In one class a subject has exactly one teacher. A second teacher is refused.
+- **Classes together** (More in the subject form): JSS 1 Emerald, Scarlet and Ruby can share one lesson of a subject. It is one box across their rows, and the teacher is counted once.
+- **Same time as** (More in the subject form): SS Science, Art and Commercial subjects can run in the same period with different teachers, for example Physics / Chemistry / Biology. They share the slot and every teacher must be free then.
+- Generates JSS and SS together, so no teacher is ever in two places at once. Labs are never double-booked.
+- Exports PDF (the two sheets, plus optional teacher pages) and Excel (JSS, SS, Teachers, Summary).
+- Saves locally in SQLite and works offline. Updates arrive through EAS Update.
+- The screen is minimal and animated using only React Native's built-in Animated API (no new native modules).
 
 ## Timetable rules
 
-The generator models Monday to Thursday as 9 periods and Friday as 5 periods (41 weekly slots). Double periods cannot cross breaks after periods 3, 5 or 8. Shared teachers, combined classes, parallel options and double sessions are considered during generation.
+Monday to Thursday have 9 periods, Friday 5, and Wednesday 4th and 5th are Games, so each class has 39 teaching periods a week. Double periods never cross a break. A subject is placed at most once a day unless it has a double.
 
-The scheduling engine lives in `src/engine/`. The app interface lives in `src/app/`.
+Layout and times: `src/engine/layout.ts`. Scheduler (greedy placement plus an ejection-chain repair, restarted with different seeds): `src/engine/`. Data rules and migration: `src/data/model.ts`. Screens: `src/app/`. Sheet drawing: `src/components/TimetableSheet.tsx`.
 
 ## Run locally
 
@@ -26,21 +29,24 @@ npm install
 npx expo start
 ```
 
-Run the TypeScript check:
+Type check and rule checks:
 
 ```bash
 npm run typecheck
+npm run check
 ```
 
 ## First-time setup
 
-1. Add classes.
-2. Add teachers and set each teacher's daily limit.
-3. Add subject allocations. Select the classes and teacher(s), then enter weekly periods and optional double sessions.
-4. Generate the timetable.
-5. Open Timetable to review each class.
+1. Add teachers.
+2. Add subjects: name, teacher, periods per week, and the classes it applies to.
+3. Tap **Generate**, then open the JSS and SS tabs.
 
-Use **Load DHS sample setup** on the home screen to populate a sample school structure. Loading the sample replaces the current setup on the device.
+Use **Load sample** on the Teachers tab to try a made-up school. It replaces the current setup on the device.
+
+## Upgrading from the class-by-class version
+
+Saved data from earlier versions is converted on first open. Subjects that share teacher, periods and room are grouped into one entry for their classes, a second teacher for the same subject in the same class is dropped, and the old generated timetable is discarded. Check the Subjects tab, then generate again.
 
 ## Local storage
 
@@ -48,7 +54,7 @@ The app uses `expo-sqlite` to persist its working data on the device. No account
 
 ## Over-the-air updates
 
-JavaScript and image changes can reach installed phones through EAS Update. Native dependency changes require a new Android/iOS build. This release adds `expo-sqlite`, so create and install a fresh build before expecting this version to run on existing installs.
+JavaScript and image changes can reach installed phones through EAS Update. Native dependency changes require a new Android/iOS build. This change adds no native dependencies, so it can ship over the air.
 
 The app checks for updates when it opens and when it returns to the foreground. An update downloads in the background and is applied when the user restarts the app.
 

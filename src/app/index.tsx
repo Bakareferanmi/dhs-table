@@ -1,53 +1,71 @@
-import { useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator, Alert, Modal, Pressable, ScrollView,
-  StatusBar, StyleSheet, Text, TextInput, View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Alert, ScrollView, StatusBar, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
 import { router } from 'expo-router';
-import { generate, validate } from '../engine/engine';
-import { DHS_WEEK, type Demand, type Input, type Result, type SchoolClass, type Teacher } from '../engine/types';
-import { sampleSchool } from '../engine/sample';
+import { capacityReport, generateAsync, validate } from '../engine/engine';
+import { COLS, DAY_SHORT, colIndex } from '../engine/layout';
+import type { Level } from '../engine/types';
 import { Logo } from '../components/Logo';
+import { Dots, Pop, Pressy, Rise, Sheet, Tabs } from '../components/motion';
+import { TimetableSheet, type Picked } from '../components/TimetableSheet';
 import { exportExcel, exportPdf } from '../export/shareExport';
-import { fileSafe, type PdfScope } from '../export/timetableExport';
+import type { PdfScope } from '../export/timetableExport';
+import { sampleData } from '../data/sample';
+import {
+  REASON_TEXT, WEEK_SLOTS, classesLabel, classesOf, className, classLoad, emptyData, loadAppData, removeAllocation, removeTeacher,
+  saveAllocation, saveClasses, saveTeacher, teacherLoad, toInput, type AppData, type ClassDraft,
+} from '../data/model';
+import { C } from '../theme';
 
-type AppData = { classes: SchoolClass[]; teachers: Teacher[]; demands: Demand[]; result: Result | null };
-type Tab = 'Home' | 'Classes' | 'Teachers' | 'Subjects' | 'Timetable';
-type FormKind = 'class' | 'teacher' | 'subject' | null;
-const COLORS = { ink: '#17212B', muted: '#73808C', line: '#E7EBEF', paper: '#FFFFFF', bg: '#F6F7F9', teal: '#159B83', tealLight: '#E6F5F1', navy: '#172D40', orange: '#E99A3C', red: '#D95C5C' };
-const EMPTY: AppData = { classes: [], teachers: [], demands: [], result: null };
-const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI'];
-const PERIODS = [9, 9, 9, 9, 5];
+const TABS = ['Teachers', 'Subjects', 'JSS', 'SS'] as const;
+type Tab = (typeof TABS)[number];
+const LEVEL_OF: Record<'JSS' | 'SS', Level> = { JSS: 'junior', SS: 'senior' };
+const FILTERS = ['All', 'JSS', 'SS'] as const;
+type Filter = (typeof FILTERS)[number];
+type Form = { kind: 'teacher'; id?: string } | { kind: 'subject'; id?: string } | { kind: 'classes'; level: Level };
+type Draft = ClassDraft & { key: string };
 
 export default function Home() {
   const db = useSQLiteContext();
-  const [data, setData] = useState<AppData>(EMPTY);
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const [data, setData] = useState<AppData>(emptyData);
   const [loaded, setLoaded] = useState(false);
-  const [tab, setTab] = useState<Tab>('Home');
-  const [form, setForm] = useState<FormKind>(null);
-  const [name, setName] = useState('');
-  const [level, setLevel] = useState<'junior' | 'senior'>('junior');
-  const [maxDay, setMaxDay] = useState('6');
-  const [periods, setPeriods] = useState('3');
-  const [doubles, setDoubles] = useState('0');
-  const [room, setRoom] = useState('');
-  const [pickedClasses, setPickedClasses] = useState<string[]>([]);
-  const [pickedTeachers, setPickedTeachers] = useState<string[]>([]);
-  const [classFilter, setClassFilter] = useState('');
+  const [tab, setTab] = useState<Tab>('Teachers');
+  const [filter, setFilter] = useState<Filter>('All');
   const [busy, setBusy] = useState(false);
-  const [lastNotice, setLastNotice] = useState('');
-  const [exporting, setExporting] = useState<'' | 'pdf' | 'xlsx'>('');
+  const [gen, setGen] = useState(0);
+  const [exporting, setExporting] = useState('');
+  const [picked, setPicked] = useState<Picked | null>(null);
+
+  // Forms. `form` stays set while a sheet slides away; `open` says whether it is showing.
+  const [form, setForm] = useState<Form | null>(null);
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [maxDay, setMaxDay] = useState(6);
+  const [offDays, setOffDays] = useState<number[]>([]);
+  const [teacherId, setTeacherId] = useState('');
+  const [periods, setPeriods] = useState(3);
+  const [doubles, setDoubles] = useState(0);
+  const [room, setRoom] = useState('');
+  const [core, setCore] = useState(false);
+  const [classIds, setClassIds] = useState<string[]>([]);
+  const [together, setTogether] = useState(false);
+  const [partnerId, setPartnerId] = useState<string | undefined>(undefined);
+  const [more, setMore] = useState(false);
+  const [drafts, setDrafts] = useState<Draft[]>([]);
 
   useEffect(() => {
     let alive = true;
     db.getFirstAsync<{ payload: string }>('SELECT payload FROM app_state WHERE id = 1')
-      .then(row => {
-        if (!alive) return;
-        if (row?.payload) {
-          const saved = JSON.parse(row.payload);
-          setData({ ...EMPTY, ...saved });
+      .then(async row => {
+        if (!alive || !row?.payload) return;
+        const { data: saved, migrated } = loadAppData(JSON.parse(row.payload));
+        setData(saved);
+        if (migrated) {
+          await db.runAsync('UPDATE app_state SET payload = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 1', JSON.stringify(saved));
+          Alert.alert('Updated', 'Your saved setup was converted to the new format. Check Subjects, then Generate.');
         }
       })
       .catch(() => Alert.alert('Storage issue', 'Your timetable data could not be loaded.'))
@@ -55,251 +73,349 @@ export default function Home() {
     return () => { alive = false; };
   }, [db]);
 
+  useEffect(() => {
+    if (!picked) return;
+    const t = setTimeout(() => setPicked(null), 4000);
+    return () => clearTimeout(t);
+  }, [picked]);
+
   const persist = async (next: AppData) => {
     setData(next);
-    try {
-      await db.runAsync('UPDATE app_state SET payload = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 1', JSON.stringify(next));
-    } catch {
-      Alert.alert('Save failed', 'Your changes could not be saved on this device.');
-    }
+    try { await db.runAsync('UPDATE app_state SET payload = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 1', JSON.stringify(next)); }
+    catch { Alert.alert('Save failed', 'Your changes could not be saved on this device.'); }
   };
 
-  const selectedClass = data.classes.find(c => c.id === classFilter) ?? data.classes[0];
-  const currentResult = data.result;
-  const placedCount = currentResult?.placements.length ?? 0;
-  const openForm = (kind: FormKind) => {
-    setForm(kind); setName(''); setLevel('junior'); setMaxDay('6'); setPeriods('3'); setDoubles('0'); setRoom('');
-    setPickedClasses(kind === 'subject' && data.classes[0] ? [data.classes[0].id] : []);
-    setPickedTeachers(kind === 'subject' && data.teachers[0] ? [data.teachers[0].id] : []);
+  const result = data.result;
+  const input = useMemo(() => toInput(data), [data]);
+  const capacity = useMemo(() => capacityReport(input), [input]);
+  const problems = useMemo(() => (result ? validate(input, result) : []), [input, result]);
+  const teacherName = (id: string) => data.teachers.find(t => t.id === id)?.name ?? '';
+  const overClasses = capacity.classes.filter(c => c.over > 0);
+  const canGenerate = data.teachers.length > 0 && data.allocations.length > 0;
+  const levelTab = tab === 'JSS' || tab === 'SS' ? LEVEL_OF[tab] : null;
+
+  // ───────── opening forms ─────────
+  const show = (f: Form) => { setForm(f); setOpen(true); };
+  const close = () => setOpen(false);
+  const openTeacher = (id?: string) => {
+    const t = data.teachers.find(x => x.id === id);
+    setName(t?.name ?? ''); setMaxDay(t?.maxPerDay ?? 6); setOffDays(t?.offDays ?? []);
+    show({ kind: 'teacher', id });
+  };
+  const openSubject = (opts: { id?: string; teacherId?: string } = {}) => {
+    if (!data.teachers.length) { Alert.alert('Add a teacher first'); setTab('Teachers'); return; }
+    const a = data.allocations.find(x => x.id === opts.id);
+    const lvl: Level = tab === 'SS' || filter === 'SS' ? 'senior' : 'junior';
+    setName(a?.subject ?? ''); setTeacherId(a?.teacherId ?? opts.teacherId ?? '');
+    setPeriods(a?.periods ?? 3); setDoubles(a?.doubles ?? 0); setRoom(a?.room ?? ''); setCore(a?.core ?? false);
+    setClassIds(a?.classIds ?? classesOf(data, lvl).map(c => c.id));
+    setTogether(!!a?.together);
+    setPartnerId(a?.group ? data.allocations.find(x => x.id !== a.id && x.group === a.group)?.id : undefined);
+    setMore(!!(a && (a.doubles || a.room || a.core || a.together || a.group)));
+    show({ kind: 'subject', id: opts.id });
+  };
+  const openClasses = (level: Level) => {
+    setDrafts(classesOf(data, level).map(c => ({ id: c.id, name: c.name, key: c.id })));
+    show({ kind: 'classes', level });
   };
 
+  const applyClasses = async (level: Level) => {
+    const res = saveClasses(data, level, drafts);
+    if ('error' in res) { Alert.alert('Check this', res.error); return; }
+    await persist(res.data); close();
+  };
   const saveForm = async () => {
-    const clean = name.trim();
-    if (!clean) { Alert.alert('Add a name', 'Enter a name before saving.'); return; }
-    if (form === 'class') {
-      if (data.classes.some(c => c.name.toLowerCase() === clean.toLowerCase())) { Alert.alert('Already exists', 'A class with that name already exists.'); return; }
-      const item: SchoolClass = { id: 'class-' + Date.now(), name: clean, level };
-      await persist({ ...data, classes: [...data.classes, item], result: null });
-    } else if (form === 'teacher') {
-      const item: Teacher = { id: 'teacher-' + Date.now(), name: clean, maxPerDay: Math.max(1, Math.min(9, Number(maxDay) || 6)) };
-      await persist({ ...data, teachers: [...data.teachers, item], result: null });
-    } else if (form === 'subject') {
-      if (!pickedClasses.length || !pickedTeachers.length) { Alert.alert('Choose resources', 'Select at least one class and one teacher.'); return; }
-      const count = Math.max(1, Math.min(41, Number(periods) || 1));
-      const item: Demand = { id: 'subject-' + Date.now(), subject: clean, classIds: pickedClasses, teacherIds: pickedTeachers, periodsPerWeek: count, doubles: Math.max(0, Math.min(Math.floor(count / 2), Number(doubles) || 0)), roomId: room.trim() || undefined };
-      await persist({ ...data, demands: [...data.demands, item], result: null });
+    if (!form) return;
+    if (form.kind === 'classes') {
+      const keep = new Set(drafts.map(d => d.id));
+      const dropped = classesOf(data, form.level).filter(c => !keep.has(c.id));
+      if (dropped.length) {
+        Alert.alert(`Remove ${dropped.length === 1 ? dropped[0].name : dropped.length + ' classes'}?`, 'They are taken out of their subjects.', [
+          { text: 'Cancel', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => applyClasses(form.level) },
+        ]);
+      } else await applyClasses(form.level);
+      return;
     }
-    setForm(null);
+    const res = form.kind === 'teacher'
+      ? saveTeacher(data, { id: form.id, name, maxPerDay: maxDay, offDays })
+      : saveAllocation(data, { id: form.id, subject: name, teacherId, periods, doubles, room, core, classIds, together, partnerId });
+    if ('error' in res) { Alert.alert('Check this', res.error); return; }
+    await persist(res.data); close();
   };
 
-  const removeItem = (kind: 'class' | 'teacher' | 'subject', id: string) => {
-    Alert.alert('Remove item?', 'This will also remove the related timetable setup.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => {
-        if (kind === 'class') persist({ ...data, classes: data.classes.filter(x => x.id !== id), demands: data.demands.filter(x => !x.classIds.includes(id)), result: null });
-        if (kind === 'teacher') persist({ ...data, teachers: data.teachers.filter(x => x.id !== id), demands: data.demands.filter(x => !x.teacherIds.includes(id)), result: null });
-        if (kind === 'subject') persist({ ...data, demands: data.demands.filter(x => x.id !== id), result: null });
-      } },
+  const confirmRemoveTeacher = (id: string) => {
+    const n = data.allocations.filter(a => a.teacherId === id).length;
+    Alert.alert(`Remove ${teacherName(id)}?`, n ? `Their ${n} subject${n > 1 ? 's' : ''} will be removed too.` : undefined, [
+      { text: 'Cancel', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => { close(); persist(removeTeacher(data, id)); } },
     ]);
   };
-
+  const confirmRemoveSubject = (id: string) => {
+    const a = data.allocations.find(x => x.id === id);
+    Alert.alert(`Remove ${a?.subject ?? 'subject'}?`, undefined, [
+      { text: 'Cancel', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => { close(); persist(removeAllocation(data, id)); } },
+    ]);
+  };
   const loadSample = () => {
-    Alert.alert('Load sample school?', 'This replaces the current setup with a sample DHS timetable structure. You can edit it afterwards.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Load sample', onPress: () => {
-        const sample = sampleSchool();
-        persist({ classes: sample.classes, teachers: sample.teachers, demands: sample.demands, result: null });
-        setLastNotice('Sample school structure loaded');
-      } },
-    ]);
+    const go = () => { persist(sampleData()); };
+    if (!data.teachers.length && !data.allocations.length) go();
+    else Alert.alert('Replace your setup with the sample?', undefined, [{ text: 'Cancel', style: 'cancel' }, { text: 'Replace', style: 'destructive', onPress: go }]);
   };
 
-  const runGenerator = async () => {
-    if (!data.classes.length || !data.teachers.length || !data.demands.length) {
-      Alert.alert('Setup incomplete', 'Add classes, teachers and subject allocations before generating a timetable.'); return;
-    }
+  // ───────── generate and export ─────────
+  const runGenerator = () => {
+    if (!canGenerate || busy) return;
     setBusy(true);
-    setTimeout(async () => {
+    setTimeout(async () => {   // let the spinner paint first; the solver then yields between attempts so the screen keeps moving
       try {
-        const input: Input = { classes: data.classes, teachers: data.teachers, demands: data.demands, week: DHS_WEEK, seed: Date.now() % 100000 };
-        const generated = generate(input);
-        const problems = validate(input, generated);
-        await persist({ ...data, result: generated });
-        setLastNotice(problems.length ? problems.length + ' timetable checks need attention' : 'Timetable generated and checked');
-        setTab('Timetable');
-        if (problems.length) Alert.alert('Review needed', problems.slice(0, 5).join('\n'));
-      } catch {
-        Alert.alert('Could not generate', 'Check your allocations and try again.');
-      } finally { setBusy(false); }
-    }, 30);
+        await persist({ ...data, result: await generateAsync(toInput(data, Date.now() % 100000)) });
+        setGen(g => g + 1);
+        if (!levelTab) setTab('JSS');
+      } catch { Alert.alert('Could not generate', 'Check your subjects and try again.'); }
+      finally { setBusy(false); }
+    }, 60);
   };
-
   const runExport = async (kind: 'pdf' | 'xlsx', scope?: PdfScope) => {
-    if (!currentResult) return;
+    if (!result) return;
     setExporting(kind);
     try {
-      const input: Input = { classes: data.classes, teachers: data.teachers, demands: data.demands, week: DHS_WEEK };
       const base = 'DHS-Timetable-' + new Date().toISOString().slice(0, 10);
-      if (kind === 'xlsx') await exportExcel(input, currentResult, base);
-      else if (scope) await exportPdf(input, currentResult, scope, scope.classIds.length === 1 && selectedClass ? base + '-' + fileSafe(selectedClass.name) : base);
-    } catch (e) {
-      Alert.alert('Export failed', e instanceof Error ? e.message : 'The file could not be created.');
-    } finally { setExporting(''); }
+      if (kind === 'xlsx') await exportExcel(input, result, base);
+      else if (scope) await exportPdf(input, result, scope, scope.levels.length === 1 && !scope.includeTeachers ? base + '-' + (scope.levels[0] === 'junior' ? 'JSS' : 'SS') : base);
+    } catch (e) { Alert.alert('Export failed', e instanceof Error ? e.message : 'The file could not be created.'); }
+    finally { setExporting(''); }
   };
-  const askPdfScope = () => {
-    if (!selectedClass) return;
-    Alert.alert('Export PDF', 'What should the PDF include?', [
-      { text: 'This class only', onPress: () => runExport('pdf', { classIds: [selectedClass.id], includeTeachers: false }) },
-      { text: 'Whole school', onPress: () => runExport('pdf', { classIds: data.classes.map(c => c.id), includeTeachers: true }) },
-      { text: 'Cancel', style: 'cancel' },
-    ]);
+  const askPdf = () => Alert.alert('Export PDF', undefined, [
+    { text: `${tab} only`, onPress: () => runExport('pdf', { levels: [levelTab!], includeTeachers: false }) },
+    { text: 'JSS, SS and teachers', onPress: () => runExport('pdf', { levels: ['junior', 'senior'], includeTeachers: true }) },
+    { text: 'Cancel', style: 'cancel' },
+  ]);
+
+  // ───────── status line on the JSS and SS tabs ─────────
+  const levelStatus = (level: Level) => {
+    if (!result) return null;
+    const ids = new Set(classesOf(data, level).map(c => c.id));
+    const missed = result.unplaced.filter(u => ids.has(u.classIds[0]));
+    if (problems.length) return { text: `${problems.length} clash${problems.length > 1 ? 'es' : ''}`, ok: false, lines: problems.slice(0, 8) };
+    if (missed.length) return { text: `${missed.length} not placed`, ok: false, lines: missed.slice(0, 10).map(u => `${u.subject}, ${className(data, u.classIds[0])}: ${REASON_TEXT[u.reason]}`) };
+    return { text: 'No clashes', ok: true, lines: [] };
   };
 
-  const clsName = (id: string) => data.classes.find(c => c.id === id)?.name ?? id;
-  const teacherName = (id: string) => data.teachers.find(t => t.id === id)?.name ?? id;
-  const teacherSubjects = (id: string) => Array.from(new Set(data.demands.filter(d => d.teacherIds.includes(id)).map(d => d.subject))).join(', ');
-  const placementsForClass = useMemo(() => currentResult?.placements.filter(p => selectedClass && p.classIds.includes(selectedClass.id)) ?? [], [currentResult, selectedClass]);
-  const periodCell = (day: number, period: number) => placementsForClass.find(p => p.day === day && period >= p.period && period < p.period + p.span);
-  const togglePick = (list: string[], set: (v: string[]) => void, id: string) => set(list.includes(id) ? list.filter(x => x !== id) : [...list, id]);
+  if (!loaded) return <View style={s.loading}><Logo size={52} /><ActivityIndicator color={C.teal} style={{ marginTop: 18 }} /></View>;
 
-  if (!loaded) return <View style={s.loading}><Logo size={58} /><ActivityIndicator color={COLORS.teal} style={{ marginTop: 18 }} /><Text style={s.muted}>Opening your timetable…</Text></View>;
+  const subjects = data.allocations
+    .filter(a => filter === 'All' || a.classIds.some(id => data.classes.find(c => c.id === id)?.level === LEVEL_OF[filter]))
+    .sort((a, b) => a.subject.localeCompare(b.subject));
 
   return (
-    <SafeAreaView style={s.safe}>
+    <View style={[s.root, { paddingTop: insets.top }]}>
       <StatusBar barStyle="dark-content" />
-      <View style={s.topbar}>
-        <View style={s.brand}><Logo size={38} /><View><Text style={s.brandTitle}>DHS TABLE</Text><Text style={s.brandSub}>DAMILAND HIGH SCHOOL</Text></View></View>
-        <View style={s.headerActions}><View style={s.offline}><View style={s.dot} /><Text style={s.offlineText}>OFFLINE READY</Text></View><Pressable onPress={() => router.push('/about')}><Text style={s.aboutLink}>About</Text></Pressable></View>
+      <View style={s.top}>
+        <Logo size={28} /><Text style={s.brand}>DHS Table</Text><View style={{ flex: 1 }} />
+        <Pressy onPress={() => router.push('/about')} style={s.iconBtn}><Text style={s.iconText}>⋯</Text></Pressy>
       </View>
-      <View style={s.tabs}>
-        {(['Home', 'Classes', 'Teachers', 'Subjects', 'Timetable'] as Tab[]).map(item => (
-          <Pressable key={item} onPress={() => setTab(item)} style={[s.tab, tab === item && s.tabActive]}><Text numberOfLines={1} style={[s.tabText, tab === item && s.tabTextActive]}>{item}</Text></Pressable>
-        ))}
-      </View>
-      <ScrollView style={s.content} contentContainerStyle={s.contentInner} keyboardShouldPersistTaps="handled">
-        {tab === 'Home' && <>
-          <Text style={s.eyebrow}>SCHOOL OVERVIEW</Text>
-          <Text style={s.heading}>Your timetable,{"\n"}under control.</Text>
-          <Text style={s.intro}>Set up classes, assign teachers and generate a balanced weekly timetable.</Text>
-          <View style={s.stats}>
-            <Stat label="CLASSES" value={data.classes.length} />
-            <Stat label="TEACHERS" value={data.teachers.length} />
-            <Stat label="SUBJECTS" value={data.demands.length} />
+      <View style={s.tabs}><Tabs items={TABS} value={tab} onChange={setTab} color={C.teal} muted={C.muted} ink={C.ink} /></View>
+
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 130 }} keyboardShouldPersistTaps="handled">
+        {tab === 'Teachers' && <View key="t" style={s.pad}>
+          <View style={s.bar}><View style={{ flex: 1 }} /><Plus onPress={() => openTeacher()} /></View>
+          {data.teachers.map((t, i) => {
+            const mine = data.allocations.filter(a => a.teacherId === t.id).sort((a, b) => a.subject.localeCompare(b.subject));
+            const over = (capacity.teachers.find(x => x.teacherId === t.id)?.over ?? 0) > 0;
+            return (
+              <Rise key={t.id} i={i} style={s.card}>
+                <Pressy onPress={() => openTeacher(t.id)} scale={0.985} style={s.row}>
+                  <Text style={s.name}>{t.name}</Text>
+                  <Text style={[s.num, over && { color: C.red }]}>{teacherLoad(data, t.id)}</Text>
+                </Pressy>
+                <View style={s.chips}>
+                  {mine.map(a => <Chip key={a.id} label={a.subject} on onPress={() => openSubject({ id: a.id })} />)}
+                  <Chip label="+" onPress={() => openSubject({ teacherId: t.id })} />
+                </View>
+              </Rise>
+            );
+          })}
+          {!data.teachers.length && <Empty text="No teachers" action="Load sample" onPress={loadSample} />}
+        </View>}
+
+        {tab === 'Subjects' && <View key="s" style={s.pad}>
+          <View style={s.bar}>
+            <View style={s.chips}>{FILTERS.map(f => <Chip key={f} label={f} on={filter === f} onPress={() => setFilter(f)} />)}</View>
+            <View style={{ flex: 1 }} /><Plus onPress={() => openSubject()} />
           </View>
-          <View style={s.card}>
-            <View style={s.rowBetween}><Text style={s.cardTitle}>Timetable status</Text><Text style={s.smallMuted}>MON – FRI</Text></View>
-            <View style={s.statusLine}><View style={[s.statusIcon, { backgroundColor: currentResult ? COLORS.tealLight : '#FFF3E5' }]}><Text style={{ color: currentResult ? COLORS.teal : COLORS.orange, fontSize: 19 }}>{currentResult ? '✓' : '○'}</Text></View><View style={{ flex: 1 }}><Text style={s.statusTitle}>{currentResult ? 'Timetable generated' : 'No timetable generated yet'}</Text><Text style={s.muted}>{currentResult ? placedCount + ' sessions placed · ' + (currentResult.unplaced.length ? currentResult.unplaced.length + ' need attention' : 'No clashes found') : 'Complete your setup to get started.'}</Text></View></View>
-            <Pressable onPress={runGenerator} disabled={busy} style={s.primaryBtn}>{busy ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryText}>{currentResult ? 'Regenerate timetable' : 'Generate timetable'}</Text>}</Pressable>
+          {overClasses.map(c => <Text key={c.classId} style={s.over}>{className(data, c.classId)}: {c.over} too many</Text>)}
+          {subjects.map((a, i) => (
+            <Rise key={a.id} i={i} style={s.card}>
+              <Pressy onPress={() => openSubject({ id: a.id })} scale={0.985} style={s.row}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.name}>{a.subject}</Text>
+                  <Text style={s.sub} numberOfLines={1}>{teacherName(a.teacherId)} · {classesLabel(data, a.classIds)}{a.together ? ' · together' : ''}{a.group ? ' · with ' + data.allocations.filter(x => x.group === a.group && x.id !== a.id).map(x => x.subject).join(', ') : ''}</Text>
+                </View>
+                <Text style={s.num}>{a.periods}</Text>
+              </Pressy>
+            </Rise>
+          ))}
+          {!subjects.length && <Empty text="No subjects" action={data.allocations.length ? undefined : 'Load sample'} onPress={loadSample} />}
+        </View>}
+
+        {levelTab && <View key={tab}>
+          <View style={[s.bar, s.pad]}>
+            {(() => {
+              const st = levelStatus(levelTab);
+              return st
+                ? <Pressy disabled={st.ok} onPress={() => Alert.alert(st.text, st.lines.join('\n'))} style={[s.status, { backgroundColor: st.ok ? C.tealSoft : C.amber }]}><Text style={[s.statusText, { color: st.ok ? C.teal : C.amberInk }]}>{st.ok ? '✓ ' : ''}{st.text}</Text></Pressy>
+                : <View />;
+            })()}
+            <View style={{ flex: 1 }} />
+            <TextBtn label="Classes" onPress={() => openClasses(levelTab)} />
+            <TextBtn label="PDF" disabled={!result || !!exporting} onPress={askPdf} />
+            <TextBtn label="Excel" disabled={!result || !!exporting} onPress={() => runExport('xlsx')} />
           </View>
-          <Text style={s.sectionTitle}>GET STARTED</Text>
-          <View style={s.actionGrid}>
-            <Action title="Add classes" sub="Set up school groups" icon="01" onPress={() => openForm('class')} />
-            <Action title="Add teachers" sub="Set staff availability" icon="02" onPress={() => openForm('teacher')} />
-            <Action title="Add subjects" sub="Allocate weekly periods" icon="03" onPress={() => openForm('subject')} />
-            <Action title="View timetable" sub="See class schedules" icon="04" onPress={() => setTab('Timetable')} />
-          </View>
-          <Pressable onPress={loadSample} style={s.sampleBtn}><Text style={s.sampleText}>Load DHS sample setup</Text><Text style={s.smallMuted}>Start with sample classes and subject allocations</Text></Pressable>
-          {lastNotice ? <Text style={s.notice}>{lastNotice}</Text> : null}
-        </>}
-        {tab === 'Classes' && <Section title="Classes" subtitle="Manage the groups that need a timetable." count={data.classes.length} onAdd={() => openForm('class')}>
-          {data.classes.map(item => <ListRow key={item.id} title={item.name} detail={item.level === 'junior' ? 'Junior school' : 'Senior school'} onDelete={() => removeItem('class', item.id)} />)}
-          {!data.classes.length && <Empty text="No classes yet. Add your first class to begin." />}
-        </Section>}
-        {tab === 'Teachers' && <Section title="Teachers" subtitle="Manage staff and their daily teaching limits." count={data.teachers.length} onAdd={() => openForm('teacher')}>
-          {data.teachers.map(item => <ListRow key={item.id} title={item.name} detail={teacherSubjects(item.id) || 'No subject assigned yet'} extra={item.maxPerDay + ' max periods per day'} onDelete={() => removeItem('teacher', item.id)} />)}
-          {!data.teachers.length && <Empty text="No teachers yet. Add teachers before assigning subjects." />}
-        </Section>}
-        {tab === 'Subjects' && <Section title="Subject allocation" subtitle="Assign subjects to classes and teachers, then set weekly periods." count={data.demands.length} onAdd={() => openForm('subject')}>
-          {data.demands.map(item => <ListRow key={item.id} title={item.subject} detail={item.periodsPerWeek + ' periods / week · ' + item.classIds.map(clsName).join(', ')} onDelete={() => removeItem('subject', item.id)} extra={item.teacherIds.map(teacherName).join(', ')} />)}
-          {!data.demands.length && <Empty text="No subject allocations yet. Add a subject to get started." />}
-        </Section>}
-        {tab === 'Timetable' && <>
-          <Text style={s.eyebrow}>WEEKLY SCHEDULE</Text><Text style={s.heading}>Class timetable</Text><Text style={s.intro}>Choose a class to view its generated weekly schedule.</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 14 }}>
-            {data.classes.map(c => <Pressable key={c.id} onPress={() => setClassFilter(c.id)} style={[s.filterChip, selectedClass?.id === c.id && s.filterChipActive]}><Text style={[s.filterText, selectedClass?.id === c.id && s.filterTextActive]}>{c.name}</Text></Pressable>)}
-          </ScrollView>
-          {currentResult && selectedClass ? <>
-            <View style={s.exportRow}>
-              <Pressable onPress={askPdfScope} disabled={!!exporting} style={[s.exportBtn, !!exporting && s.exportBtnOff]}>{exporting === 'pdf' ? <ActivityIndicator color={COLORS.navy} /> : <Text style={s.exportText}>Export PDF</Text>}</Pressable>
-              <Pressable onPress={() => runExport('xlsx')} disabled={!!exporting} style={[s.exportBtn, !!exporting && s.exportBtnOff]}>{exporting === 'xlsx' ? <ActivityIndicator color={COLORS.navy} /> : <Text style={s.exportText}>Export Excel</Text>}</Pressable>
-            </View>
-            <View style={s.tableWrap}>
-              <View style={s.tableHeader}><Text style={[s.dayHead, { width: 44 }]}>PER</Text>{DAYS.map(d => <Text key={d} style={s.dayHead}>{d}</Text>)}</View>
-              {Array.from({ length: 9 }, (_, i) => i + 1).map(p => <View key={p} style={s.tableRow}><Text style={s.periodLabel}>{'P' + p}</Text>{DAYS.map((day, d) => {
-                const active = p <= PERIODS[d]; const found = active ? periodCell(d, p) : undefined;
-                return <View key={day} style={[s.tableCell, !active && s.tableCellBreak, found && s.tableCellFilled]}>{found && found.period === p ? <Text numberOfLines={2} style={s.cellSubject}>{found.subject}</Text> : null}{found && found.period === p && found.span === 2 ? <Text style={s.cellSub}>DOUBLE</Text> : null}</View>;
-              })}</View>)}
-            </View>
-            <Text style={s.smallMuted}>Friday ends after period 5. Double periods do not cross break times.</Text>
-            {currentResult.unplaced.length ? <View style={s.warning}><Text style={s.warningTitle}>{currentResult.unplaced.length} sessions could not be placed</Text><Text style={s.muted}>Review teacher availability, class capacity and room conflicts.</Text></View> : <View style={s.success}><Text style={s.successText}>✓ All sessions placed without clashes</Text></View>}
-          </> : <Empty text="Generate a timetable first. Your class schedules will appear here." />}
-        </>}
+          {classesOf(data, levelTab).length
+            ? <TimetableSheet key={`${tab}-${gen}`} classes={classesOf(data, levelTab)} result={result} onPick={setPicked} />
+            : <Empty text="No classes" action="Add classes" onPress={() => openClasses(levelTab)} />}
+        </View>}
       </ScrollView>
-      <Modal visible={!!form} animationType="slide" transparent onRequestClose={() => setForm(null)}>
-        <View style={s.modalShade}><View style={s.modalCard}>
-          <View style={s.rowBetween}><Text style={s.modalTitle}>{form === 'class' ? 'Add a class' : form === 'teacher' ? 'Add a teacher' : 'Add subject allocation'}</Text><Pressable onPress={() => setForm(null)}><Text style={s.close}>✕</Text></Pressable></View>
-          <ScrollView keyboardShouldPersistTaps="handled">
-            <Text style={s.fieldLabel}>{form === 'class' ? 'CLASS NAME' : form === 'teacher' ? 'TEACHER NAME' : 'SUBJECT NAME'}</Text>
-            <TextInput value={name} onChangeText={setName} placeholder={form === 'class' ? 'e.g. JSS 1 Emerald' : form === 'teacher' ? 'e.g. Mrs. Adebayo' : 'e.g. Mathematics'} placeholderTextColor="#9AA4AD" style={s.input} />
-            {form === 'class' && <><Text style={s.fieldLabel}>SCHOOL LEVEL</Text><View style={s.choiceRow}><Choice label="Junior" active={level === 'junior'} onPress={() => setLevel('junior')} /><Choice label="Senior" active={level === 'senior'} onPress={() => setLevel('senior')} /></View></>}
-            {form === 'teacher' && <><Text style={s.fieldLabel}>MAX PERIODS PER DAY</Text><TextInput value={maxDay} onChangeText={setMaxDay} keyboardType="number-pad" style={s.input} /></>}
-            {form === 'subject' && <>
-              <Text style={s.fieldLabel}>PERIODS PER WEEK</Text><TextInput value={periods} onChangeText={setPeriods} keyboardType="number-pad" style={s.input} />
-              <Text style={s.fieldLabel}>DOUBLE SESSIONS</Text><TextInput value={doubles} onChangeText={setDoubles} keyboardType="number-pad" style={s.input} /><Text style={s.fieldLabel}>ROOM OR LAB (OPTIONAL)</Text><TextInput value={room} onChangeText={setRoom} placeholder="e.g. Physics Lab" placeholderTextColor="#9AA4AD" style={s.input} />
-              <Text style={s.fieldLabel}>CLASSES</Text>
-              {data.classes.map(c => <PickRow key={c.id} label={c.name} active={pickedClasses.includes(c.id)} onPress={() => togglePick(pickedClasses, setPickedClasses, c.id)} />)}
-              <Text style={s.fieldLabel}>TEACHERS</Text>
-              {data.teachers.map(t => <PickRow key={t.id} label={t.name} active={pickedTeachers.includes(t.id)} onPress={() => togglePick(pickedTeachers, setPickedTeachers, t.id)} />)}
+
+      {picked && (
+        <Rise key={picked.placement.demandId + picked.placement.period} distance={10} style={[s.toast, { bottom: insets.bottom + 84 }]}>
+          <Pressy onPress={() => setPicked(null)} scale={0.98} style={s.toastBox}>
+            <Text style={s.toastTitle}>{picked.placement.subject}</Text>
+            <Text style={s.toastSub}>{picked.placement.teacherIds.map(teacherName).join(', ')} · {picked.className} · {DAY_SHORT[picked.placement.day]} {COLS[colIndex(picked.placement.period)].label}</Text>
+          </Pressy>
+        </Rise>
+      )}
+
+      {canGenerate && (
+        <Rise distance={24} style={[s.pillWrap, { bottom: insets.bottom + 16 }]}>
+          <Pressy disabled={busy} onPress={runGenerator} style={[s.pill, result ? s.pillQuiet : null]}>
+            {busy ? <Dots color={result ? C.navy : '#fff'} /> : <Text style={[s.pillText, result ? { color: C.navy } : null]}>{result ? 'Regenerate' : 'Generate'}</Text>}
+          </Pressy>
+        </Rise>
+      )}
+
+      <Sheet visible={open} onClose={close}>
+        <View style={[s.sheet, { paddingBottom: insets.bottom + 18 }]}>
+          <View style={s.grab} />
+          <ScrollView style={{ maxHeight: height * 0.74 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            {form?.kind === 'teacher' && <>
+              <TextInput value={name} onChangeText={setName} placeholder="Name" placeholderTextColor={C.muted} style={s.input} />
+              <Stepper label="Per day" value={maxDay} min={1} max={9} onChange={setMaxDay} />
+              <Text style={s.label}>Off</Text>
+              <View style={s.chips}>{DAY_SHORT.map((d, i) => <Chip key={d} label={d} on={offDays.includes(i)} tone="red" onPress={() => setOffDays(offDays.includes(i) ? offDays.filter(x => x !== i) : [...offDays, i])} />)}</View>
+            </>}
+
+            {form?.kind === 'subject' && <>
+              <TextInput value={name} onChangeText={setName} placeholder="Subject" placeholderTextColor={C.muted} style={s.input} />
+              <Text style={s.label}>Teacher</Text>
+              <View style={s.chips}>{data.teachers.map(t => <Chip key={t.id} label={t.name} on={teacherId === t.id} onPress={() => setTeacherId(t.id)} />)}</View>
+              <Stepper label="Periods" value={periods} min={1} max={WEEK_SLOTS} onChange={setPeriods} />
+              <Text style={s.label}>Classes</Text>
+              {(['junior', 'senior'] as Level[]).map(level => {
+                const all = classesOf(data, level), ids = all.map(c => c.id), every = ids.length > 0 && ids.every(id => classIds.includes(id));
+                return (
+                  <View key={level} style={[s.chips, { marginBottom: 8 }]}>
+                    <Chip label={level === 'junior' ? 'JSS' : 'SS'} on={every} tone="navy" onPress={() => setClassIds(every ? classIds.filter(id => !ids.includes(id)) : [...new Set([...classIds, ...ids])])} />
+                    {all.map(c => <Chip key={c.id} label={c.name} on={classIds.includes(c.id)} onPress={() => setClassIds(classIds.includes(c.id) ? classIds.filter(x => x !== c.id) : [...classIds, c.id])} />)}
+                  </View>
+                );
+              })}
+              <Pressy onPress={() => setMore(!more)} style={{ paddingVertical: 8 }}><Text style={s.link}>{more ? 'Less' : 'More'}</Text></Pressy>
+              {more && <Rise distance={8}>
+                <Stepper label="Doubles" value={doubles} min={0} max={Math.floor(periods / 2)} onChange={setDoubles} />
+                <TextInput value={room} onChangeText={setRoom} placeholder="Lab (optional)" placeholderTextColor={C.muted} style={[s.input, { marginTop: 10 }]} />
+                <View style={[s.chips, { marginTop: 10 }]}>
+                  <Chip label="Mornings first" on={core} onPress={() => setCore(!core)} />
+                  {classIds.length > 1 && !partnerId && <Chip label="Classes together" on={together} onPress={() => setTogether(!together)} />}
+                </View>
+                {(() => {
+                  const mates = data.allocations.filter(x => x.id !== form?.id && x.classIds.some(c => classIds.includes(c)));
+                  if (!mates.length) return null;
+                  return <>
+                    <Text style={[s.label, { marginTop: 12 }]}>Same time as</Text>
+                    <View style={s.chips}>{mates.map(x => <Chip key={x.id} label={`${x.subject} · ${classesLabel(data, x.classIds)}`} on={partnerId === x.id} onPress={() => {
+                      if (partnerId === x.id) { setPartnerId(undefined); return; }
+                      setPartnerId(x.id); setClassIds(x.classIds); setPeriods(x.periods); setDoubles(x.doubles); setTogether(!!x.together);
+                    }} />)}</View>
+                  </>;
+                })()}
+              </Rise>}
+            </>}
+
+            {form?.kind === 'classes' && <>
+              {drafts.map((d, i) => (
+                <View key={d.key} style={s.classRow}>
+                  <TextInput value={d.name} onChangeText={v => setDrafts(drafts.map((x, j) => (j === i ? { ...x, name: v } : x)))} placeholder="Class name" placeholderTextColor={C.muted} style={[s.input, { flex: 1 }]} />
+                  <Pressy onPress={() => setDrafts(drafts.filter((_, j) => j !== i))} style={s.x}><Text style={{ color: C.red, fontSize: 16 }}>✕</Text></Pressy>
+                </View>
+              ))}
+              <Pressy onPress={() => setDrafts([...drafts, { name: '', key: 'new' + Date.now() + drafts.length }])} style={{ paddingVertical: 10 }}><Text style={s.link}>+ Add class</Text></Pressy>
             </>}
           </ScrollView>
-          <Pressable onPress={saveForm} style={s.primaryBtn}><Text style={s.primaryText}>Save {form === 'subject' ? 'allocation' : form}</Text></Pressable>
-        </View></View>
-      </Modal>
-    </SafeAreaView>
+
+          <Pressy onPress={saveForm} style={s.save}><Text style={s.saveText}>{form?.kind === 'classes' ? 'Done' : 'Save'}</Text></Pressy>
+          {form?.kind === 'teacher' && form.id ? <TextBtn label="Remove" danger onPress={() => confirmRemoveTeacher(form.id!)} center /> : null}
+          {form?.kind === 'subject' && form.id ? <TextBtn label="Remove" danger onPress={() => confirmRemoveSubject(form.id!)} center /> : null}
+        </View>
+      </Sheet>
+    </View>
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
-  return <View style={s.stat}><Text style={s.statValue}>{value}</Text><Text style={s.statLabel}>{label}</Text></View>;
+// ───────────────────────────── small parts ─────────────────────────────
+
+function Plus({ onPress }: { onPress: () => void }) {
+  return <Pressy onPress={onPress} style={s.plus}><Text style={s.plusText}>+</Text></Pressy>;
 }
-function Action({ title, sub, icon, onPress }: { title: string; sub: string; icon: string; onPress: () => void }) {
-  return <Pressable onPress={onPress} style={s.action}><Text style={s.actionIcon}>{icon}</Text><Text style={s.actionTitle}>{title}</Text><Text style={s.actionSub}>{sub}</Text></Pressable>;
+function Chip({ label, on, onPress, tone = 'teal' }: { label: string; on?: boolean; onPress?: () => void; tone?: 'teal' | 'red' | 'navy' }) {
+  const col = tone === 'red' ? C.red : tone === 'navy' ? C.navy : C.teal, bg = tone === 'red' ? C.redSoft : tone === 'navy' ? '#E4E9EE' : C.tealSoft;
+  return <Pressy onPress={onPress} scale={0.93} style={[s.chip, on && { backgroundColor: bg, borderColor: col }]}><Text style={[s.chipText, on && { color: col }]}>{label}</Text></Pressy>;
 }
-function Section({ title, subtitle, count, onAdd, children }: { title: string; subtitle: string; count: number; onAdd: () => void; children: React.ReactNode }) {
-  return <><Text style={s.eyebrow}>SETUP</Text><View style={s.rowBetween}><Text style={s.heading}>{title}</Text><View style={s.countPill}><Text style={s.countText}>{count}</Text></View></View><Text style={s.intro}>{subtitle}</Text><Pressable onPress={onAdd} style={s.addBtn}><Text style={s.addText}>＋ Add new</Text></Pressable><View style={{ gap: 9, marginTop: 14 }}>{children}</View></>;
+function TextBtn({ label, onPress, disabled, danger, center }: { label: string; onPress: () => void; disabled?: boolean; danger?: boolean; center?: boolean }) {
+  return <Pressy onPress={onPress} disabled={disabled} style={[{ paddingVertical: 8, paddingHorizontal: 8, opacity: disabled ? 0.4 : 1 }, center && { alignItems: 'center', marginTop: 4 }]}><Text style={{ color: danger ? C.red : C.teal, fontWeight: '800', fontSize: 13 }}>{label}</Text></Pressy>;
 }
-function ListRow({ title, detail, extra, onDelete }: { title: string; detail: string; extra?: string; onDelete: () => void }) {
-  return <View style={s.listRow}><View style={{ flex: 1 }}><Text style={s.listTitle}>{title}</Text><Text style={s.listDetail}>{detail}</Text>{extra ? <Text style={s.smallMuted}>{extra}</Text> : null}</View><Pressable onPress={onDelete} hitSlop={10} style={s.delete}><Text style={s.deleteText}>Remove</Text></Pressable></View>;
+function Stepper({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (n: number) => void }) {
+  const btn = (txt: string, to: number, off: boolean) => <Pressy disabled={off} onPress={() => onChange(to)} scale={0.88} style={[s.step, off && { opacity: 0.35 }]}><Text style={s.stepText}>{txt}</Text></Pressy>;
+  return (
+    <View style={[s.row, { marginTop: 14 }]}>
+      <Text style={s.label2}>{label}</Text>
+      <View style={s.stepWrap}>{btn('−', Math.max(min, value - 1), value <= min)}<Pop key={value}><Text style={s.stepValue}>{value}</Text></Pop>{btn('+', Math.min(max, value + 1), value >= max)}</View>
+    </View>
+  );
 }
-function Empty({ text }: { text: string }) {
-  return <View style={s.empty}><Text style={s.emptyMark}>＋</Text><Text style={s.emptyText}>{text}</Text></View>;
-}
-function Choice({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
-  return <Pressable onPress={onPress} style={[s.choice, active && s.choiceActive]}><Text style={[s.choiceText, active && s.choiceTextActive]}>{label}</Text></Pressable>;
-}
-function PickRow({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
-  return <Pressable onPress={onPress} style={s.pickRow}><Text style={s.pickLabel}>{label}</Text><View style={[s.check, active && s.checkActive]}>{active ? <Text style={s.checkMark}>✓</Text> : null}</View></Pressable>;
+function Empty({ text, action, onPress }: { text: string; action?: string; onPress?: () => void }): ReactNode {
+  return <Rise style={s.empty}><Text style={s.emptyText}>{text}</Text>{action ? <TextBtn label={action} onPress={onPress!} /> : null}</Rise>;
 }
 
 const s = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.bg },
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.bg },
-  topbar: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 10 }, brandTitle: { color: COLORS.ink, fontWeight: '900', fontSize: 13, letterSpacing: 1.5 }, brandSub: { color: COLORS.muted, fontSize: 9, letterSpacing: 1.1, marginTop: 3 },
-  offline: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: COLORS.tealLight, paddingHorizontal: 9, paddingVertical: 7, borderRadius: 20 }, dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.teal }, offlineText: { color: COLORS.teal, fontSize: 9, fontWeight: '800', letterSpacing: .6 }, headerActions: { alignItems: 'flex-end', gap: 8 }, aboutLink: { color: COLORS.muted, fontSize: 10, fontWeight: '700', paddingRight: 4 },
-  tabs: { flexDirection: 'row', marginHorizontal: 20, marginBottom: 12, borderBottomWidth: 1, borderColor: COLORS.line }, tab: { flex: 1, alignItems: 'center', paddingVertical: 8, borderBottomWidth: 2, borderColor: 'transparent', marginBottom: -1 }, tabActive: { borderColor: COLORS.teal }, tabText: { color: COLORS.muted, fontSize: 11, fontWeight: '600' }, tabTextActive: { color: COLORS.navy, fontWeight: '800' },
-  content: { flex: 1 }, contentInner: { paddingHorizontal: 20, paddingBottom: 40 }, eyebrow: { color: COLORS.teal, fontSize: 10, fontWeight: '900', letterSpacing: 1.5, marginTop: 9, marginBottom: 9 },
-  heading: { color: COLORS.ink, fontSize: 28, fontWeight: '800', letterSpacing: -.7, lineHeight: 34 }, intro: { color: COLORS.muted, fontSize: 13, lineHeight: 20, marginTop: 8, marginBottom: 18 },
-  stats: { flexDirection: 'row', gap: 10, marginBottom: 16 }, stat: { flex: 1, backgroundColor: COLORS.paper, borderRadius: 16, padding: 15, borderWidth: 1, borderColor: COLORS.line }, statValue: { color: COLORS.ink, fontSize: 25, fontWeight: '800' }, statLabel: { color: COLORS.muted, fontSize: 9, fontWeight: '800', letterSpacing: 1, marginTop: 4 },
-  card: { backgroundColor: COLORS.paper, borderRadius: 18, padding: 17, borderWidth: 1, borderColor: COLORS.line, marginBottom: 22 }, rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, cardTitle: { color: COLORS.ink, fontSize: 14, fontWeight: '800' }, smallMuted: { color: COLORS.muted, fontSize: 10, lineHeight: 15 }, statusLine: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 17 }, statusIcon: { width: 40, height: 40, borderRadius: 13, alignItems: 'center', justifyContent: 'center' }, statusTitle: { color: COLORS.ink, fontWeight: '800', fontSize: 13, marginBottom: 3 }, muted: { color: COLORS.muted, fontSize: 11, lineHeight: 16 },
-  primaryBtn: { backgroundColor: COLORS.navy, borderRadius: 13, minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 12 }, primaryText: { color: '#fff', fontSize: 13, fontWeight: '800' }, sectionTitle: { color: COLORS.ink, fontSize: 11, fontWeight: '900', letterSpacing: 1.2, marginBottom: 10 },
-  actionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 }, action: { width: '48%', flexGrow: 1, backgroundColor: COLORS.paper, borderWidth: 1, borderColor: COLORS.line, borderRadius: 15, padding: 14, minHeight: 112 }, actionIcon: { color: COLORS.teal, fontSize: 10, fontWeight: '900', marginBottom: 11 }, actionTitle: { color: COLORS.ink, fontWeight: '800', fontSize: 13 }, actionSub: { color: COLORS.muted, fontSize: 10, marginTop: 5 },
-  sampleBtn: { backgroundColor: COLORS.tealLight, borderRadius: 14, padding: 15, marginTop: 17 }, sampleText: { color: COLORS.teal, fontWeight: '800', fontSize: 12, marginBottom: 4 }, notice: { color: COLORS.teal, fontSize: 11, marginTop: 12 },
-  countPill: { backgroundColor: COLORS.tealLight, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 6 }, countText: { color: COLORS.teal, fontWeight: '900' }, addBtn: { alignSelf: 'flex-start', borderWidth: 1, borderColor: COLORS.teal, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 }, addText: { color: COLORS.teal, fontWeight: '800', fontSize: 12 },
-  listRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.paper, borderRadius: 14, borderWidth: 1, borderColor: COLORS.line, padding: 14, gap: 10 }, listTitle: { color: COLORS.ink, fontWeight: '800', fontSize: 13 }, listDetail: { color: COLORS.muted, fontSize: 11, marginTop: 4 }, delete: { padding: 8 }, deleteText: { color: COLORS.red, fontSize: 10, fontWeight: '800' },
-  empty: { backgroundColor: COLORS.paper, borderRadius: 16, padding: 24, alignItems: 'center', borderWidth: 1, borderColor: COLORS.line, borderStyle: 'dashed' }, emptyMark: { color: COLORS.teal, fontSize: 25, marginBottom: 8 }, emptyText: { color: COLORS.muted, fontSize: 12, lineHeight: 18, textAlign: 'center' },
-  filterChip: { borderRadius: 20, paddingHorizontal: 13, paddingVertical: 9, backgroundColor: '#EDEFF2' }, filterChipActive: { backgroundColor: COLORS.teal }, filterText: { color: COLORS.muted, fontSize: 11, fontWeight: '700' }, filterTextActive: { color: '#fff' },
-  tableWrap: { backgroundColor: COLORS.paper, borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: COLORS.line, marginBottom: 12 }, tableHeader: { flexDirection: 'row', backgroundColor: COLORS.navy, paddingVertical: 12, alignItems: 'center' }, dayHead: { flex: 1, color: '#fff', fontSize: 8, fontWeight: '900', textAlign: 'center' }, tableRow: { flexDirection: 'row', minHeight: 49, borderBottomWidth: 1, borderColor: COLORS.line }, periodLabel: { width: 44, textAlign: 'center', textAlignVertical: 'center', color: COLORS.muted, fontSize: 9, fontWeight: '800' }, tableCell: { flex: 1, borderLeftWidth: 1, borderColor: COLORS.line, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2, backgroundColor: '#fff' }, tableCellBreak: { backgroundColor: '#F0F2F4' }, tableCellFilled: { backgroundColor: '#E8F5F1' }, cellSubject: { color: COLORS.navy, fontSize: 8, fontWeight: '800', textAlign: 'center' }, cellSub: { color: COLORS.teal, fontSize: 6, fontWeight: '900', marginTop: 2 }, warning: { backgroundColor: '#FFF3E5', borderRadius: 12, padding: 13, marginTop: 14 }, warningTitle: { color: '#9C641F', fontWeight: '800', fontSize: 12, marginBottom: 4 }, success: { backgroundColor: COLORS.tealLight, borderRadius: 12, padding: 13, marginTop: 14 }, successText: { color: COLORS.teal, fontWeight: '800', fontSize: 12 },
-  exportRow: { flexDirection: 'row', gap: 10, marginBottom: 12 }, exportBtn: { flex: 1, minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: COLORS.navy, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.paper }, exportBtnOff: { opacity: .5 }, exportText: { color: COLORS.navy, fontWeight: '800', fontSize: 12 },
-  modalShade: { flex: 1, backgroundColor: 'rgba(15,25,35,.42)', justifyContent: 'flex-end' }, modalCard: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 22, maxHeight: '92%' }, modalTitle: { color: COLORS.ink, fontSize: 19, fontWeight: '900' }, close: { color: COLORS.muted, fontSize: 20, padding: 5 }, fieldLabel: { color: COLORS.muted, fontSize: 9, fontWeight: '900', letterSpacing: 1.2, marginTop: 17, marginBottom: 8 }, input: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 12, paddingHorizontal: 13, paddingVertical: 12, color: COLORS.ink, fontSize: 14 }, choiceRow: { flexDirection: 'row', gap: 8 }, choice: { padding: 12, borderRadius: 11, borderWidth: 1, borderColor: COLORS.line, flex: 1, alignItems: 'center' }, choiceActive: { backgroundColor: COLORS.tealLight, borderColor: COLORS.teal }, choiceText: { color: COLORS.muted, fontWeight: '700' }, choiceTextActive: { color: COLORS.teal }, pickRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 11, borderBottomWidth: 1, borderColor: COLORS.line }, pickLabel: { color: COLORS.ink, fontSize: 12, fontWeight: '600' }, check: { width: 21, height: 21, borderRadius: 7, borderWidth: 1, borderColor: COLORS.line, alignItems: 'center', justifyContent: 'center' }, checkActive: { backgroundColor: COLORS.teal, borderColor: COLORS.teal }, checkMark: { color: '#fff', fontWeight: '900', fontSize: 12 },
+  root: { flex: 1, backgroundColor: C.bg },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bg },
+  top: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 6 },
+  brand: { fontSize: 16, fontWeight: '800', color: C.ink, letterSpacing: -0.2 },
+  iconBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }, iconText: { fontSize: 22, color: C.muted, fontWeight: '900' },
+  tabs: { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: C.line, marginHorizontal: 8 },
+  pad: { paddingHorizontal: 16 },
+  bar: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, gap: 4 },
+  card: { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: C.line, paddingVertical: 12 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  name: { fontSize: 15, fontWeight: '800', color: C.ink }, sub: { fontSize: 12, color: C.muted, marginTop: 3 },
+  num: { fontSize: 15, fontWeight: '800', color: C.muted, marginLeft: 12 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 4 },
+  chip: { borderRadius: 18, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: C.soft, borderWidth: 1, borderColor: 'transparent' }, chipText: { fontSize: 12, fontWeight: '700', color: C.muted },
+  plus: { width: 36, height: 36, borderRadius: 18, backgroundColor: C.teal, alignItems: 'center', justifyContent: 'center' }, plusText: { color: '#fff', fontSize: 22, fontWeight: '600', marginTop: -2 },
+  over: { color: C.red, fontSize: 12, marginBottom: 6 },
+  status: { borderRadius: 14, paddingHorizontal: 11, paddingVertical: 6 }, statusText: { fontSize: 12, fontWeight: '800' },
+  empty: { alignItems: 'center', paddingVertical: 60, gap: 6 }, emptyText: { color: C.muted, fontSize: 14 },
+  pillWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
+  pill: { height: 50, minWidth: 150, paddingHorizontal: 28, borderRadius: 25, backgroundColor: C.navy, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 6 },
+  pillQuiet: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.line }, pillText: { color: '#fff', fontWeight: '800', fontSize: 14, letterSpacing: 0.3 },
+  toast: { position: 'absolute', left: 16, right: 16 },
+  toastBox: { backgroundColor: C.navy, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12 }, toastTitle: { color: '#fff', fontWeight: '800', fontSize: 14 }, toastSub: { color: '#B9C4CE', fontSize: 12, marginTop: 3 },
+  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 20, paddingTop: 10 },
+  grab: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: C.line, marginBottom: 14 },
+  input: { borderWidth: 1, borderColor: C.line, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: C.ink },
+  label: { fontSize: 11, fontWeight: '800', color: C.muted, marginTop: 16, marginBottom: 6, letterSpacing: 0.6 }, label2: { fontSize: 14, fontWeight: '700', color: C.ink },
+  link: { color: C.teal, fontWeight: '800', fontSize: 13 },
+  stepWrap: { flexDirection: 'row', alignItems: 'center', gap: 6 }, step: { width: 38, height: 38, borderRadius: 19, backgroundColor: C.soft, alignItems: 'center', justifyContent: 'center' }, stepText: { fontSize: 20, color: C.ink, fontWeight: '600', marginTop: -2 }, stepValue: { minWidth: 34, textAlign: 'center', fontSize: 17, fontWeight: '800', color: C.ink },
+  classRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }, x: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
+  save: { height: 50, borderRadius: 14, backgroundColor: C.navy, alignItems: 'center', justifyContent: 'center', marginTop: 16 }, saveText: { color: '#fff', fontWeight: '800', fontSize: 15 },
 });
