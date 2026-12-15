@@ -179,9 +179,13 @@ export default function Home() {
     setExporting(kind);
     try {
       const base = 'DHS-Timetable-' + new Date().toISOString().slice(0, 10);
-      if (kind === 'xlsx') await exportExcel(input, result, base);
-      else if (scope) await exportPdf(input, result, scope, scope.levels.length === 1 && !scope.includeTeachers ? base + '-' + (scope.levels[0] === 'junior' ? 'JSS' : 'SS') : base);
-    } catch (e) { Alert.alert('Export failed', e instanceof Error ? e.message : 'The file could not be created.'); }
+      const out = kind === 'xlsx'
+        ? await exportExcel(input, result, base)
+        : scope
+          ? await exportPdf(input, result, scope, scope.levels.length === 1 && !scope.includeTeachers ? base + '-' + (scope.levels[0] === 'junior' ? 'JSS' : 'SS') : base)
+          : null;
+      if (out?.saved) Alert.alert('Saved', `${out.fileName} saved${out.folder ? ` to ${out.folder}` : ' to your phone'}.`);
+    } catch (e) { Alert.alert('Export failed', e instanceof Error ? e.message : 'The file could not be saved.'); }
     finally { setExporting(''); }
   };
   const askPdf = () => Alert.alert('Export PDF', undefined, [

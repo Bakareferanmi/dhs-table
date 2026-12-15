@@ -97,12 +97,22 @@ function SheetImpl({ classes, result, onPick }: { classes: SchoolClass[]; result
 
                   {ECA_FROM >= 0 && <View style={[s.closed, { left: X[ECA_FROM], width: TOTAL_W - X[ECA_FROM], height: bodyH, backgroundColor: C.soft }]}><Text style={[s.closedText, { color: C.muted, fontSize: 13 }]}>{ECA_LABEL}</Text></View>}
 
-                  {(byDay.get(d) ?? []).map(({ p, r, rows, names }) => (
-                    <Pressable key={p.demandId + p.period + r} onPress={() => onPick({ placement: p, className: names })}
-                      style={[s.lesson, { left: X[colIndex(p.period)] + 1, top: r * ROW_H + 1, width: CELL_W * p.span - 2, height: ROW_H * rows - 2 }]}>
-                      <Text numberOfLines={3} style={[s.lessonText, p.subject.includes(' / ') && { fontSize: 8, lineHeight: 10 }]}>{p.subject.replace(/ \/ /g, '\n')}</Text>
-                    </Pressable>
-                  ))}
+                  {(byDay.get(d) ?? []).map(({ p, r, rows, names }) => {
+                    const compact = p.span === 1 && rows === 1;
+                    const textStyle = p.subject.includes(' / ')
+                      ? { fontSize: 7.5, lineHeight: 9 }
+                      : compact && p.subject.length > 26
+                        ? { fontSize: 7.5, lineHeight: 9 }
+                        : compact && p.subject.length > 16
+                          ? { fontSize: 8.5, lineHeight: 10 }
+                          : null;
+                    return (
+                      <Pressable key={p.demandId + p.period + r} onPress={() => onPick({ placement: p, className: names })}
+                        style={[s.lesson, { left: X[colIndex(p.period)] + 1, top: r * ROW_H + 1, width: CELL_W * p.span - 2, height: ROW_H * rows - 2 }]}>
+                        <Text numberOfLines={rows * 3} style={[s.lessonText, textStyle]}>{p.subject.replace(/ \/ /g, '\n')}</Text>
+                      </Pressable>
+                    );
+                  })}
                 </View>
               </Rise>
             );
@@ -127,6 +137,6 @@ const s = StyleSheet.create({
   vertical: { fontSize: 9, fontWeight: '900', letterSpacing: 3, color: C.muted },
   closed: { position: 'absolute', top: 0, backgroundColor: C.amber, alignItems: 'center', justifyContent: 'center' },
   closedText: { fontSize: 18, fontWeight: '900', letterSpacing: 5, color: C.amberInk, textAlign: 'center', paddingHorizontal: 8 },
-  lesson: { position: 'absolute', backgroundColor: C.tealSoft, borderRadius: 6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 },
-  lessonText: { fontSize: 9.5, fontWeight: '700', color: C.navy, textAlign: 'center' },
+  lesson: { position: 'absolute', backgroundColor: C.tealSoft, borderRadius: 6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3, paddingVertical: 2, overflow: 'hidden' },
+  lessonText: { width: '100%', fontSize: 9.5, lineHeight: 11, fontWeight: '700', color: C.navy, textAlign: 'center' },
 });

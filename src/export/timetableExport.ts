@@ -109,7 +109,7 @@ table{width:100%;border-collapse:collapse;table-layout:fixed}
 .sheet td{border:.5px solid #${LINE};text-align:center;vertical-align:middle;padding:0 1px;overflow:hidden;white-space:nowrap;text-transform:uppercase;font-weight:700;color:#${NAVY}}
 .sheet td.day{font-size:6.5px;letter-spacing:.4px;background:#F6F7F9;text-transform:none}
 .sheet td.cls{text-align:left;padding-left:3px;color:#17212B;text-transform:none}
-.sheet td.l{background:#${TEAL_LIGHT}}
+.sheet td.l{background:#${TEAL_LIGHT};white-space:normal;word-break:break-word;overflow-wrap:anywhere;line-height:1.1;padding:1px 2px}
 .sheet td.brk{background:#${GREY};padding:0}
 .sheet td.brk .v{writing-mode:vertical-rl;transform:rotate(180deg);font-size:5.5px;letter-spacing:2.5px;color:#73808C;margin:auto;white-space:nowrap}
 .sheet td.gm{background:#${AMBER};color:#${AMBER_INK};font-size:15px;letter-spacing:5px;font-weight:900}
@@ -142,7 +142,11 @@ function levelPage(input: Input, result: Result, level: Level, foot: string): st
     for (const sp of b.cells[r]) {
       if (sp.k === 'skip') continue;
       if (sp.k === 'empty') tds.push('<td></td>');
-      else if (sp.k === 'lesson') tds.push(`<td class="l"${sp.cols === 2 ? ' colspan="2"' : ''}${sp.rows > 1 ? ` rowspan="${sp.rows}"` : ''}>${esc(fitLabel(sp.text, sp.cols * 15))}</td>`);
+      else if (sp.k === 'lesson') {
+        const label = fitLabel(sp.text, sp.cols * 15);
+        const small = label.length > sp.cols * 15 && sp.rows === 1 ? ` style="font-size:${Math.max(4.5, fs - 1.5)}px"` : '';
+        tds.push(`<td class="l"${sp.cols === 2 ? ' colspan="2"' : ''}${sp.rows > 1 ? ` rowspan="${sp.rows}"` : ''}${small}>${esc(label)}</td>`);
+      }
       else if (sp.k === 'break') tds.push(`<td class="brk" rowspan="${sp.rows}"><div class="v">${sp.text}</div></td>`);
       else tds.push(`<td class="${sp.eca ? 'eca' : 'gm'}" rowspan="${sp.rows}"${sp.cols > 1 ? ` colspan="${sp.cols}"` : ''}>${esc(sp.text)}</td>`);
     }
