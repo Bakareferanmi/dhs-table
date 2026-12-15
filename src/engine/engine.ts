@@ -39,7 +39,23 @@ export function capacityReport(input: Input): CapacityReport {
   };
 }
 
+/** Runs the solver in one go. Blocks until it is done, so on a phone prefer generateAsync. */
 export function generate(input: Input): Result {
+  const g = solve(input);
+  let r = g.next();
+  while (!r.done) r = g.next();
+  return r.value;
+}
+
+/** Same result as generate, but gives the app a chance to draw between attempts so the screen never freezes. */
+export async function generateAsync(input: Input): Promise<Result> {
+  const g = solve(input);
+  let r = g.next();
+  while (!r.done) { await new Promise<void>(res => setTimeout(res, 0)); r = g.next(); }
+  return r.value;
+}
+
+function* solve(input: Input): Generator<void, Result, void> {
   const t0 = Date.now();
   const week = input.week ?? DHS_WEEK;
   const cap0 = capacityReport(input);
@@ -197,7 +213,7 @@ export function generate(input: Input): Result {
   }
 
   let best = attempt(0), attempts = 1;
-  while (best.pending.length && Date.now() - t0 < maxMs) { const r = attempt(attempts++); if (r.pending.length < best.pending.length) best = r; }
+  while (best.pending.length && Date.now() - t0 < maxMs) { yield; const r = attempt(attempts++); if (r.pending.length < best.pending.length) best = r; }
 
   const placements: Placement[] = units.filter(u => best.b.placed(u)).map(u => ({
     demandId: u.d.id, subject: u.d.subject, classIds: u.d.classIds, teacherIds: u.d.teacherIds, roomId: u.d.roomId,

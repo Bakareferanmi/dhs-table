@@ -66,7 +66,7 @@ export function toInput(data: AppData, seed?: number): Input {
     const sets = a.together && classIds.length > 1 ? [classIds] : classIds.map(c => [c]);
     for (const ids of sets) demands.push({ id: `${a.id}@${ids.join('+')}`, subject, classIds: ids, teacherIds, periodsPerWeek: a.periods, doubles: a.doubles, roomId, core });
   }
-  return { classes: data.classes, teachers: data.teachers, demands, week: DHS_WEEK, seed, maxMs: 8000 };
+  return { classes: data.classes, teachers: data.teachers, demands, week: DHS_WEEK, seed, maxMs: 6000 };
 }
 
 /** A group needs two members to mean anything. */

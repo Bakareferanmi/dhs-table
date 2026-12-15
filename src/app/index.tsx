@@ -3,7 +3,7 @@ import { ActivityIndicator, Alert, ScrollView, StatusBar, StyleSheet, Text, Text
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
 import { router } from 'expo-router';
-import { capacityReport, generate, validate } from '../engine/engine';
+import { capacityReport, generateAsync, validate } from '../engine/engine';
 import { COLS, DAY_SHORT, colIndex } from '../engine/layout';
 import type { Level } from '../engine/types';
 import { Logo } from '../components/Logo';
@@ -165,9 +165,9 @@ export default function Home() {
   const runGenerator = () => {
     if (!canGenerate || busy) return;
     setBusy(true);
-    setTimeout(async () => {   // let the spinner paint before the solver takes the JS thread
+    setTimeout(async () => {   // let the spinner paint first; the solver then yields between attempts so the screen keeps moving
       try {
-        await persist({ ...data, result: generate(toInput(data, Date.now() % 100000)) });
+        await persist({ ...data, result: await generateAsync(toInput(data, Date.now() % 100000)) });
         setGen(g => g + 1);
         if (!levelTab) setTab('JSS');
       } catch { Alert.alert('Could not generate', 'Check your subjects and try again.'); }
@@ -267,8 +267,8 @@ export default function Home() {
             })()}
             <View style={{ flex: 1 }} />
             <TextBtn label="Classes" onPress={() => openClasses(levelTab)} />
-            {result && <TextBtn label="PDF" disabled={!!exporting} onPress={askPdf} />}
-            {result && <TextBtn label="Excel" disabled={!!exporting} onPress={() => runExport('xlsx')} />}
+            <TextBtn label="PDF" disabled={!result || !!exporting} onPress={askPdf} />
+            <TextBtn label="Excel" disabled={!result || !!exporting} onPress={() => runExport('xlsx')} />
           </View>
           {classesOf(data, levelTab).length
             ? <TimetableSheet key={`${tab}-${gen}`} classes={classesOf(data, levelTab)} result={result} onPick={setPicked} />
